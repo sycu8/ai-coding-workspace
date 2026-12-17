@@ -1,24 +1,24 @@
 const html = `<!doctype html>
-<html lang="vi">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Mộc · Về giữa rừng thông</title>
+<title>Grove · Among the pines</title>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <main>
 <canvas id="sky"></canvas>
-<header><b><svg viewBox="0 0 40 32" width="33" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M2 28L15 5l14 23H2M18 28L30 10l9 18H18"/></svg> mộc.</b><a href="#more">Khám phá →</a></header>
+<header><b><svg viewBox="0 0 40 32" width="33" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M2 28L15 5l14 23H2M18 28L30 10l9 18H18"/></svg> grove.</b><a href="#more">Explore →</a></header>
 <section>
-<small>ĐÀ LẠT &nbsp; / &nbsp; VIỆT NAM</small>
-<h1>Về giữa<br>rừng thông.</h1>
-<p>Một khoảng lặng giữa núi đồi, nơi ngày mới bắt đầu cùng nắng sớm.</p>
-<button id="see">Khám phá ngay <span>→</span></button>
+<small>DA LAT &nbsp; / &nbsp; VIETNAM</small>
+<h1>Among<br>the pines.</h1>
+<p>A quiet place in the hills, where morning starts with sunlight and birdsong.</p>
+<button id="see">Explore now <span>→</span></button>
 </section>
-<footer>01 &nbsp; ━━━━━ &nbsp; 03 <div><button aria-label="Trước" id="prev">←</button> <button aria-label="Sau" id="next">→</button></div></footer>
+<footer>01 &nbsp; ━━━━━ &nbsp; 03 <div><button aria-label="Previous" id="prev">←</button> <button aria-label="Next" id="next">→</button></div></footer>
 </main>
-<article id="more"><small>CHUYẾN ĐI CỦA BẠN</small><h2>Ở lại cùng thiên nhiên.</h2><p>Đi bộ trên lối mòn, pha một tách cà phê và ngắm mây trôi qua thung lũng.</p><a href="#">↑ Về đầu trang</a></article>
+<article id="more"><small>YOUR TRIP</small><h2>Stay close to nature.</h2><p>Walk the trails, make coffee and watch the clouds drift through the valley.</p><a href="#">↑ Back to top</a></article>
 <script src="app.js"></script>
 </body>
 </html>`
@@ -136,9 +136,9 @@ function scene() {
     slide = (slide + n + 3) % 3
     document.querySelector('footer').firstChild.textContent = '0' + (slide + 1) + '   ━━━━━   03 '
     document.querySelector('h1').innerHTML = [
-      'Về giữa<br>rừng thông.',
-      'Đón nắng<br>trên đồi.',
-      'Chạm vào<br>mây sớm.',
+      'Among<br>the pines.',
+      'Sunrise<br>on the hill.',
+      'Into the<br>morning mist.',
     ][slide]
     draw()
   }
@@ -153,5 +153,5 @@ export const starter = {
   'style.css': css,
   'app.js': '(' + scene.toString() + ')()',
   'README.md':
-    '# Mộc · Dự án mẫu\n\nTrang giới thiệu Đà Lạt bằng HTML, CSS và Canvas.\n\nChỉnh index.html hoặc style.css để thấy kết quả trực tiếp.\nMở GitHub trên thanh bên để chuyển dự án.',
+    '# Grove · Sample project\n\nA Da Lat travel page in HTML, CSS and Canvas.\n\nEdit index.html or style.css to preview changes.\nOpen GitHub in the sidebar to switch projects.',
 }

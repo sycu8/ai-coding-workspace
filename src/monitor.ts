@@ -10,7 +10,7 @@ export async function checkBudget(db: D1Database, id?: string) {
     )
     .bind(month(), id)
     .first<{ usd: number; spent: number }>()
-  if (row && row.spent >= row.usd) throw Error('Đã đạt ngân sách tháng của project. Xem Hiệu năng.')
+  if (row && row.spent >= row.usd) throw Error('Monthly project budget reached. Check Performance.')
   return !!row && row.spent * 5 - row.usd * 4 > 5e-11
 }
 export async function overview(db: D1Database) {
@@ -37,7 +37,7 @@ export async function enqueue(db: D1Database, id: string, b: any) {
     )
     .bind(id, now, scope, JSON.stringify(b), b.project ? 1 : 0, scope, now - 86400000)
     .run()
-  if (!r.meta.changes) throw Error('Project này đang có Agent chạy. Có thể chuyển sang project khác.')
+  if (!r.meta.changes) throw Error('An agent is running. You can switch projects.')
 }
 export async function listProjects(db: D1Database) {
   return (

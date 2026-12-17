@@ -12,5 +12,5 @@ export const manifest = {
 }
 export const sw = `self.addEventListener('install',()=>self.skipWaiting())
 self.addEventListener('activate',e=>e.waitUntil(self.clients.claim()))
-self.addEventListener('push',e=>e.waitUntil(self.registration.showNotification('Orange Code',{body:'Có cập nhật mới. Mở Trung tâm để xem.',icon:'/icon.svg',tag:'orange'})))
+self.addEventListener('push',e=>e.waitUntil(self.registration.showNotification('Orange Code',{body:'New update. Open the control center.',icon:'/icon.svg',tag:'orange'})))
 self.addEventListener('notificationclick',e=>{e.notification.close();e.waitUntil(self.clients.openWindow('/?center=alerts'))})`

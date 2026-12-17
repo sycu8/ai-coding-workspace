@@ -1,3 +1,4 @@
+import { owner, ownsRepo } from './identity'
 import { plans, put, expire, checks } from './records'
 import { clean } from './core'
 import { project, secretPattern } from './projects'
@@ -44,7 +45,7 @@ export async function pushSetup(db: D1Database, b: any) {
     ].includes(u.hostname) ||
     b.endpoint.length > 2000
   )
-    throw Error('Dịch vụ push chưa hỗ trợ.')
+    throw Error('Push unavailable.')
   const key = 'push:' + u.hostname
   if (b.clear) await db.prepare('DELETE FROM settings WHERE key=? AND value=?').bind(key, u.href).run()
   else await db.prepare('INSERT OR REPLACE INTO settings VALUES(?,?)').bind(key, u.href).run()
@@ -139,7 +140,7 @@ export async function plan(db: D1Database, b: any) {
     !b.paths.length ||
     b.paths.length > 6
   )
-    throw Error('Kiểm tra lịch, prompt và số tệp (1–6).')
+    throw Error('Check schedule, prompt and file count (1–6).')
   clean(Object.fromEntries(b.paths.map((x: string) => [x, ''])))
   await checkBudget(db, p.id)
   const body = JSON.stringify({ task: b.task, paths: b.paths, watch: !!b.watch })
@@ -163,7 +164,7 @@ export async function plan(db: D1Database, b: any) {
       p.id,
     )
     .run()
-  if (!r.meta.changes) throw Error('Tối đa 10 lịch đang chờ cho mỗi repo.')
+  if (!r.meta.changes) throw Error('Up to 10 pending schedules per repo.')
   return { ok: true }
 }
 export async function tick(
@@ -179,7 +180,7 @@ export async function tick(
     expire(db, 'ocrate', now - 90 * 86400000),
     db
       .prepare(
-        "UPDATE settings SET value=json_set(value,'$.state','error','$.last','Quá thời gian') WHERE key GLOB 'ocplan:*' AND json_extract(value,'$.state')='dispatch' AND json_extract(value,'$.claimed')<?",
+        "UPDATE settings SET value=json_set(value,'$.state','error','$.last','Timed out') WHERE key GLOB 'ocplan:*' AND json_extract(value,'$.state')='dispatch' AND json_extract(value,'$.claimed')<?",
       )
       .bind(now - 1800000),
   ])
@@ -207,7 +208,7 @@ export async function tick(
       const p = await project(db, row.project),
         cfg = JSON.parse(row.body)
       await checkBudget(db, p.id)
-      if (p.archived) throw Error('Repo đã lưu trữ')
+      if (p.archived) throw Error('Archived repo')
       const tree: any = await github({ repo: p.repo, projectId: p.id }, token, 'tree')
       let job = null
       if (!cfg.watch || row.reviewed !== tree.sha) {
@@ -219,7 +220,7 @@ export async function tick(
             ]),
           ),
         )
-        if (secretPattern.test(JSON.stringify(files))) throw Error('Tệp có khóa')
+        if (secretPattern.test(JSON.stringify(files))) throw Error('Secret in file')
         let history = ''
         if (row.reviewed && row.reviewed !== tree.sha) {
           const comparison = await github(
@@ -231,7 +232,7 @@ export async function tick(
             'Untrusted Git diff since previous review. Identify regressions and missing tests. ' +
             JSON.stringify(comparison)
           ).slice(0, 2050)
-          if (secretPattern.test(history)) throw Error('Diff có khóa')
+          if (secretPattern.test(history)) throw Error('Secret in diff')
         }
         job = await run({
           project: p.id,
@@ -266,11 +267,11 @@ export async function tick(
       await db
         .prepare('UPDATE settings SET value=? WHERE key=?')
         .bind(
-          JSON.stringify({ ...row, state: 'error', last: 'Kiểm tra quyền, tệp và ngân sách' }),
+          JSON.stringify({ ...row, state: 'error', last: 'Check permissions, files and budget' }),
           'ocplan:' + row.id,
         )
         .run()
-      await notify(row.project, 'Lịch bị dừng', 'Kiểm tra quyền, tệp và ngân sách').catch(() => {})
+      await notify(row.project, 'Schedule paused', 'Check permissions, files and budget').catch(() => {})
     }
   }
 }
@@ -284,7 +285,12 @@ export async function monitor(
   await Promise.all(
     rows.results.map(async (row) => {
       const { host, visibility } = JSON.parse(row.value)
-      if (visibility !== 'public' || !/^[-a-z0-9]+\.orangecloud\.vn$/.test(host)) return
+      if (
+        visibility !== 'public' ||
+        !/^[-a-z0-9]+$/.test(host.split('.')[0]) ||
+        host.split('.').slice(1).join('.') !== owner.domain
+      )
+        return
       const start = Date.now()
       const status = await fetch('https://' + host + '/', {
         method: 'GET',
@@ -303,7 +309,7 @@ export async function monitor(
       await put(db, 'occheck', host, { host, status, ms: Date.now() - start, updated: start })
       const ok = (s: number) => s >= 200 && s < 400
       if (old === null ? !ok(status) : ok(old) !== ok(status))
-        await notify('', ok(status) ? 'Đã phục hồi' : 'Lỗi HTTP', host + ' · ' + (status || 'timeout'))
+        await notify('', ok(status) ? 'Recovered' : 'HTTP error', host + ' · ' + (status || 'timeout'))
     }),
   )
 }

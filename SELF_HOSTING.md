@@ -1,41 +1,53 @@
-# Tự triển khai · Self-hosting
+# Self-host Orange Code
 
-[Tiếng Việt](README.md) · [English](README.en.md)
+Use Node.js 24 and npm. Each private workspace supports one Cloudflare Access identity and one personal GitHub owner. Use a fresh Worker name and a separate staging account or resources for your first deployment.
 
-## Demo
+## 1. Try the demo
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/sycu8/ai-coding-workspace)
 
-Chọn tài khoản và tên Worker mới. Giữ lệnh build và deploy do Cloudflare đề xuất. Mở URL Worker để xem giao diện mẫu. Không nhập khóa thật trên trang demo. Để chạy AI, hãy hoàn thành các bước bên dưới trên bản fork của bạn.
+The button creates a UI demo in your account. Only the sample page and mock status endpoint are available. Try “orange” to change the sample button, then open Diff. This does not call a model. A local developer preview is available through `npm ci`, `npm run build` and `npm run dev`.
 
-Choose a new Worker name in your own account. Keep the Cloudflare build and deployment defaults. The default entry point serves the sample UI and a mock status endpoint. Other API requests return 403. No D1, AI, container or secrets are bound to the demo. Test the same bundle locally with Node 24.
+## 2. Configure the private build
+
+Clone your own fork. Use a domain you control. Create an Access application for the exact workspace host and restrict the policy to your email. Create an authenticated AI Gateway and enable Workers AI, D1, Durable Objects and Containers. Check account eligibility and costs.
+
+For optional GitHub OAuth, register a dedicated OAuth App in GitHub developer settings. Use your workspace origin as the homepage and set the authorization callback URL to `https://code.example.org/api/oauth/callback` with your hostname. Use a new app without previous grants. Keep the client secret out of the repository.
 
 ```sh
 npm ci
+npm run setup -- your-github-login code.example.org example.org YOUR_OAUTH_CLIENT_ID
+npm run typecheck
+npm run build
 npx cf build
-node tools/check-demo.mjs
 ```
 
-## Workspace riêng · Private workspace
+Omit the final argument to use public access or a fine-grained token instead. The setup command verifies the public GitHub account and generates `workspace.json` with the login, numeric ID, hostname, deployment domain and optional public client ID. It refuses to replace an existing configuration. Keep it local or in a private fork. Do not put credentials in that file. The presence of the file switches the build to private mode. Without it the demo is built.
 
-**Tạo staging riêng trước.** Thay chủ repo, ID và tên miền. Cấu hình Access, D1, AI Gateway, khóa bảo mật và sandbox. Bật backend bằng cách đổi `const demo = false` trong [cloudflare.config.ts](cloudflare.config.ts). Thiếu cấu hình trả về 503. Thiếu quyền Access trả về 403. Không đưa secret vào Git.
+## 3. Deploy and connect
 
-1. **Ownership.** Run `git grep -nE 'sycu8|74501360|orangecloud|Cloudspace' -- src web tests tools`. Replace the GitHub login, numeric user ID, domain allowlists, escaped domain patterns, benchmark hostname and corresponding fixtures. Keep the ownership checks intact. Start with read-only GitHub permissions.
-2. **Isolation.** Use a separate staging Worker and account resources. Protect the exact hostname with Cloudflare Access, restrict the policy to your identity and disable public workers.dev and preview routes for private use. Enable Workers AI, Durable Objects and Containers on the target account. Create an authenticated BYOK AI Gateway. Review service costs first.
-3. **Backend.** Set `const demo = false` in the config. Set the Worker name for staging. The private config declares D1 as `DB`, Workers AI as `AI`, the Agent and Runner classes and the Runner container. Run `npm run typecheck && npm run build && npm test && npx cf build`. Use `npx cf deploy` in the authenticated target account. Supply secrets when prompted or via the Worker settings. Initialize the bound D1 database with [schema.sql](schema.sql) before using the app.
-4. **Identity and secrets.** Set the following Worker secrets on the private deployment. Never commit real values or copy another deployment’s vault key.
+Review the private Worker name and bindings in [cloudflare.config.ts](cloudflare.config.ts). Run `npx cf deploy` while authenticated to your target Cloudflare account. Configure the following secrets in the target Worker through the deployment prompts or dashboard.
 
-| Name | Value |
+| Secret | Required value |
 | --- | --- |
-| HOST | Exact workspace hostname without a scheme |
-| ISSUER | Access team origin including https, without a trailing slash |
-| AUD | Access application audience tag |
-| OWNER | Allowed user email in the Access token |
-| ACCOUNT | Your Cloudflare account ID |
+| ISSUER | Access team origin including https, no trailing slash |
+| AUD | Audience tag of your Access application |
+| OWNER | Email allowed by your Access policy |
+| ACCOUNT | Cloudflare account ID |
 | GATEWAY | AI Gateway identifier |
-| VAULT | A unique 32-byte base64 key generated with `openssl rand -base64 32`. Back it up securely before storing any provider credentials. |
+| VAULT | Unique 32-byte base64 key. Generate with `openssl rand -base64 32` and keep a secure backup. Changing it makes stored keys unreadable. |
+| GITHUB_CLIENT_SECRET | Required only when OAuth is enabled |
 
-5. **Optional features.** For semantic retrieval create a 1024-dimensional cosine Vectorize index and add `MEMORY: bindings.vectorize({ name: 'your-index' })` to the private Worker env. For child site publishing add `ZONE_ID: bindings.secret()` and configure the matching zone. Enable a `*/15 * * * *` trigger only after checking GitHub scope and scheduled jobs. The reference [staging script](tools/stage.mjs) maintains an existing environment with its own bindings and names. It is independent of the demo button.
-6. **Verification.** Check that signed-out requests cannot read data, the owner can open the dashboard and other identities are denied. Test a disposable repo and a sandbox command before enabling writes. Only enter provider keys behind Access. Keep production deployment and merges subject to explicit approval.
+Attach the configured custom hostname to that Worker behind Access. Public workers.dev and preview URLs are disabled for private builds. Verify signed-out requests cannot read data. A missing configuration returns 503 and an invalid Access identity returns 403.
 
-[Cloudflare deployment button documentation](https://developers.cloudflare.com/workers/platform/deploy-buttons/)
+The first authenticated request initializes the bound D1 tables from [schema.sql](schema.sql). The setup panel opens for a fresh browser without a GitHub connection. Reopen it under **Projects → Sync GitHub**.
+
+- **Connect GitHub** requests only `read:user` and verifies both the configured login and numeric account ID. The callback imports public repository metadata and stores the token encrypted. Only one pending sign-in is allowed per workspace for ten minutes.
+- **Private repos** require a separate fine-grained token limited to selected repositories. Start with read access to contents and metadata. Add write permissions only if draft PRs are needed. Remove the saved credential before switching to OAuth. Revoke the app in GitHub to invalidate a grant.
+- **Workers AI** can run without OpenAI or xAI keys. Configure those separately in API keys if needed. The chat subscription and the API account may be billed separately.
+
+## Optional services
+
+Add a 1024-dimensional cosine Vectorize index as `MEMORY` for semantic search. For child site publishing configure `ZONE_ID` as a secret in the private Worker env and use your own zone. Enable a `*/15 * * * *` trigger only after checking schedules and repository scope. For a cost-controlled pilot, keep scheduled AI reviews disabled. The historical [stage script](tools/stage.mjs) is for an existing reference environment and is not part of setup.
+
+Test one disposable public repository, a sandbox command and a provider request before granting private access. Keep merges and production deployment subject to approval.

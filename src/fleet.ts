@@ -1,5 +1,5 @@
 export async function fleet(e: { ACCOUNT: string; DB: D1Database }, key: string, b: any) {
-  if (!key || key.length > 512 || /\s/.test(key)) throw Error('Cần Cloudflare API token.')
+  if (!key || key.length > 512 || /\s/.test(key)) throw Error('Cloudflare token required.')
   async function request(path: string, body?: object) {
     const r = await fetch('https://api.cloudflare.com/client/v4/accounts/' + e.ACCOUNT + path, {
       method: body ? 'POST' : 'GET',
@@ -9,7 +9,7 @@ export async function fleet(e: { ACCOUNT: string; DB: D1Database }, key: string,
     })
     const d: any = await r.json().catch(() => null)
     if (!r.ok || !d?.success)
-      throw Error('Cloudflare ' + r.status + ' · Kiểm tra quyền và phiên bản triển khai.')
+      throw Error('Cloudflare ' + r.status + ' · Check permissions and deployment version.')
     return d
   }
   if (b.op === 'list') {
@@ -44,7 +44,7 @@ export async function fleet(e: { ACCOUNT: string; DB: D1Database }, key: string,
     typeof name !== 'string' ||
     !/^[-a-zA-Z0-9_]{1,128}$/.test(name)
   )
-    throw Error('Ứng dụng không hợp lệ.')
+    throw Error('Invalid app.')
   const root = (pages ? '/pages/projects/' : '/workers/scripts/') + name
   async function history() {
     const d = (await request(root + '/deployments' + (pages ? '?env=production&per_page=25' : '')))
@@ -52,7 +52,7 @@ export async function fleet(e: { ACCOUNT: string; DB: D1Database }, key: string,
     const active = pages
       ? (await request(root)).result.canonical_deployment?.id
       : stable(d.deployments[0])
-    if (!active) throw Error('Chưa có bản production ổn định hoặc đang chia lưu lượng.')
+    if (!active) throw Error('No stable production version or traffic is split.')
     const versions: { id: string; at: string }[] = []
     for (const row of pages ? d : d.deployments.slice(1)) {
       const id = pages
@@ -78,16 +78,16 @@ export async function fleet(e: { ACCOUNT: string; DB: D1Database }, key: string,
     !data.versions.some((x) => x.id === b.to) ||
     b.confirm !== 'ROLLBACK ' + name + ' ' + b.to.slice(0, 8)
   )
-    throw Error('Sai xác nhận hoặc phiên bản đã đổi.')
+    throw Error('Confirmation mismatch or version changed.')
   if (!pages) {
     if (['orange-code', 'orange-code-stage'].includes(name))
-      throw Error('Không tự rollback Orange Code.')
+      throw Error('Orange Code cannot roll itself back.')
     const registry = await e.DB.prepare(
       "SELECT key FROM settings WHERE key LIKE 'app:%' AND CASE WHEN json_valid(value) THEN json_extract(value,'$.name') END=?",
     )
       .bind(name)
       .first()
-    if (registry) throw Error('Dùng Rollback trong Ứng dụng của tôi để đồng bộ lịch sử.')
+    if (registry) throw Error('Use rollback in My apps to keep history consistent.')
   }
   if (pages) await request(root + '/deployments/' + b.to + '/rollback', {})
   else

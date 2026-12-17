@@ -11,7 +11,7 @@ function wait(el, event) {
     }
     const fail = () => {
       cleanup()
-      reject(Error('Không đọc được định dạng này. Thử MP4 hoặc WebM tương thích trình duyệt.'))
+      reject(Error('Unsupported format. Try MP4 or WebM.'))
     }
     const timer = setTimeout(fail, 12000)
     el.addEventListener(event, ok)
@@ -21,9 +21,9 @@ function wait(el, event) {
 async function sheet(file, count) {
   const clip = file.type.startsWith('video/')
   if (!clip && !/^image\/(jpeg|png|webp|avif|heic|gif)$/.test(file.type))
-    throw Error('Chọn ảnh hoặc video.')
+    throw Error('Choose an image or video.')
   if (file.size > (clip ? 250 : 20) * 1024 ** 2)
-    throw Error('Giới hạn 250 MB cho video và 20 MB cho ảnh.')
+    throw Error('Videos up to 250 MB and images up to 20 MB.')
   const url = URL.createObjectURL(file),
     v = clip ? document.createElement('video') : new Image()
   try {
@@ -35,14 +35,14 @@ async function sheet(file, count) {
       v.src = url
       await ready
       if (!Number.isFinite(v.duration) || v.duration > 600 || !v.duration)
-        throw Error('Video tối đa 10 phút.')
+        throw Error('Maximum video duration is 10 minutes.')
     } else {
       v.src = url
       await v.decode()
     }
     const w = clip ? v.videoWidth : v.naturalWidth,
       h = clip ? v.videoHeight : v.naturalHeight
-    if (!w || !h) throw Error('Không đọc được kích thước ảnh.')
+    if (!w || !h) throw Error('Cannot read image size.')
     const n = clip ? Math.min(count, Math.max(1, Math.ceil(v.duration * 2))) : 1
     const cols = Math.min(n, Math.ceil(Math.sqrt((n * h) / w))),
       rows = Math.ceil(n / cols)
@@ -84,9 +84,10 @@ async function sheet(file, count) {
 async function wav(file) {
   const audio = new OfflineAudioContext(1, 1, 16000)
   const buffer = await audio.decodeAudioData(await file.arrayBuffer()).catch(() => {
-    throw Error('Không giải mã được âm thanh. Hãy bỏ chọn lời thoại.')
+    throw Error('Cannot decode audio. Disable speech processing.')
   })
-  const n = Math.min(buffer.length, 1920000),
+  if (buffer.length > 1920000) throw Error('Audio exceeds 120 seconds.')
+  const n = buffer.length,
     data = new Uint8Array(44 + n * 2),
     view = new DataView(data.buffer)
   const str = (i, s) => data.set(new TextEncoder().encode(s), i)
@@ -115,14 +116,14 @@ async function wav(file) {
 }
 export function studio({ dialog, api, popup, state, apply, file }) {
   dialog(
-    'Phân tích ảnh và video',
-    `<div class="studio"><label class="drop">Chọn ảnh, Reel hoặc video<input id="sourceFile" type="file" accept="image/*,video/*"></label>
- <div class="row"><select id="goal" aria-label="Mục tiêu"><option value="ui">Thiết kế UI</option><option value="flow">Luồng tương tác</option><option value="summary">Tóm tắt nội dung</option></select><select id="frames" aria-label="Số khung hình"><option value="8">8 khung</option><option value="4">4 khung</option><option value="12">12 khung</option></select></div>
- <p id="fileStatus">Kéo thả tệp hoặc dán ảnh. Video tối đa 10 phút, 250 MB. Dùng tệp Reel đã tải về.</p><img id="sheet" hidden alt="Khung hình sẽ gửi cho AI">
- <label id="speech" hidden><input type="checkbox" id="audio"> Phân tích lời thoại · video tối đa 120 giây và 50 MB</label>
- <textarea id="goalText" maxlength="1200" rows="2" placeholder="Ví dụ · Tách từng màn hình và mô tả thao tác trên mobile"></textarea>
- <p>Chỉ gửi ảnh xem trước và âm thanh nếu đã chọn tới Workers AI khi bấm Phân tích. Có thể phát sinh phí. Không lưu tệp gốc lên máy chủ.</p>
- <button class="primary" id="inspect" disabled>Phân tích</button><p role="status" id="err"></p><pre id="report"></pre><button hidden id="useResult">Đưa vào prompt Agent</button><button hidden id="saveReport">Tải phân tích</button></div>`,
+    'AI Studio',
+    `<div class="studio"><label class="drop">Choose an image, video or audio file<input id="sourceFile" type="file" accept="image/*,video/*,audio/*"></label>
+ <div class="row"><select id="goal" aria-label="Goal"><option value="ocr">Extract text (OCR)</option><option selected value="ui">UI design</option><option value="flow">User flow</option><option value="summary">Summarize</option></select><select id="frames" aria-label="Frame count"><option value="8">8 frames</option><option value="4">4 frames</option><option value="12">12 frames</option></select></div>
+ <p id="fileStatus">Drop a file or paste an image. Use local videos up to 10 minutes and 250 MB.</p><img id="sheet" hidden alt="Frames sent to AI">
+ <label id="speech" hidden><input type="checkbox" id="audio"> Include speech · Up to 120 seconds and 50 MB</label>
+ <textarea id="goalText" maxlength="1200" rows="2" placeholder="Example · Describe each screen and the mobile interactions"></textarea>
+ <p>Analyze sends the preview and selected audio to Workers AI. Charges may apply. Source files are not stored on the server.</p>
+ <button class="primary" id="inspect" disabled>Analyze</button><p role="status" id="err"></p><pre id="report"></pre><button hidden id="useResult">Add to agent prompt</button><button hidden id="saveReport">Download report</button></div>`,
   )
   const $ = (s) => popup.querySelector(s),
     input = $('#sourceFile'),
@@ -150,8 +151,17 @@ export function studio({ dialog, api, popup, state, apply, file }) {
     img.hidden = use.hidden = save.hidden = speech.hidden = true
     audio.checked = false
     result.textContent = err.textContent = ''
-    status.textContent = 'Đang xử lý trên thiết bị…'
+    status.textContent = 'Processing on device…'
     try {
+      const voice = f.type.startsWith('audio/')
+      goal.disabled = frames.disabled = voice
+      if (voice) {
+        if (f.size > 50 * 1024 ** 2) throw Error('Maximum audio size is 50 MB.')
+        media = { voice: true }
+        inspect.disabled = false
+        status.textContent = f.name + ' · Whisper transcription · max 120 seconds'
+        return
+      }
       const data = await sheet(f, Number(frames.value))
       if (seq !== version || !input.isConnected) return
       media = data
@@ -163,7 +173,7 @@ export function studio({ dialog, api, popup, state, apply, file }) {
       status.textContent =
         f.name +
         ' · ' +
-        (data.clip ? data.duration.toFixed(1) + ' giây · ' + data.n + ' khung mẫu' : 'Ảnh') +
+        (data.clip ? data.duration.toFixed(1) + ' seconds · ' + data.n + ' frames' : 'Image') +
         ' · ' +
         Math.ceil((data.image.length * 0.75) / 1024) +
         ' KB'
@@ -191,21 +201,23 @@ export function studio({ dialog, api, popup, state, apply, file }) {
     inspect.disabled = input.disabled = frames.disabled = true
     use.hidden = save.hidden = true
     result.textContent = ''
-    err.textContent = 'Đang phân tích…'
+    err.textContent = 'Analyzing…'
     try {
       const payload = { project: state.project, image: media.image, task: task.value, kind: goal.value }
-      if (audio.checked) payload.audio = await wav(source)
+      if (media.voice) payload.kind = 'speech'
+      if (media.voice || audio.checked) payload.audio = await wav(source)
       if (!inspect.isConnected || !popup.open) return
       const r = await api('media', payload)
-      result.textContent = r.answer + (r.transcript ? '\n\nLời thoại\n' + r.transcript : '')
-      err.textContent = 'Kiểm tra kết quả trước khi giao cho Agent.'
+      result.textContent = r.answer + (r.transcript ? '\n\nTranscript\n' + r.transcript : '')
+      err.textContent = 'Review before sending to the agent.'
       use.hidden = save.hidden = false
       if (result.isConnected) result.scrollIntoView({ block: 'nearest' })
     } catch (e) {
       err.textContent = e.message
     } finally {
       delete inspect.dataset.running
-      inspect.disabled = input.disabled = frames.disabled = false
+      inspect.disabled = input.disabled = false
+      frames.disabled = !!media?.voice
     }
   }
   use.onclick = () => apply(result.textContent)

@@ -45,6 +45,12 @@ test('Vision validates local frames, excludes external URLs and meters voice sep
   const result = await analyze(env, { ...input, audio: wav.toString('base64') }, meter)
   assert.equal(result.transcript, 'test')
   assert.deepEqual(usage, ['whisper', 'gemma'])
+  const voice = await analyze(env, { kind: 'speech', audio: wav.toString('base64') }, meter)
+  assert.equal(voice.answer, 'test')
+  assert.deepEqual(usage.slice(2), ['whisper'])
+  await assert.rejects(analyze(env, { kind: 'speech' }, meter))
+  await analyze(env, { ...input, kind: 'ocr' }, meter)
+  assert.equal(usage.at(-1), 'gemma')
 })
 test('D1 snapshot, namespace and commit prevent cross-project retrieval; deletion and secret guard', async () => {
   const mf = new Miniflare({

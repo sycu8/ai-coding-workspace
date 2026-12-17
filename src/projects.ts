@@ -1,3 +1,4 @@
+import { owner, ownsRepo } from './identity.ts'
 export type Project = {
   id: string
   repo: string
@@ -12,7 +13,7 @@ export const secretPattern =
   /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----|(?:gh[pousr]_|github_pat_|sk-|xai-)[a-zA-Z0-9_-]{20,}/
 export async function project(db: D1Database, id: string) {
   const p = await db.prepare('SELECT * FROM projects WHERE id=?').bind(id).first<Project>()
-  if (!p) throw Error('Không tìm thấy project.')
+  if (!p) throw Error('Project not found.')
   return p
 }
 export async function sync(db: D1Database, token: string) {
@@ -30,23 +31,22 @@ export async function sync(db: D1Database, token: string) {
         'GitHub ' +
           r.status +
           (r.headers.get('x-ratelimit-remaining') === '0'
-            ? ' · Hết hạn mức'
-            : ' · Kiểm tra quyền đọc repo.'),
+            ? ' · Rate limit reached'
+            : ' · Check repository permissions.'),
       )
     return r.json<any>()
   }
-  if (token && (await read('user')).login?.toLowerCase() !== 'sycu8')
-    throw Error('Token phải thuộc sycu8.')
+  if (token && (await read('user')).login?.toLowerCase() !== owner.login)
+    throw Error('Token must belong to ' + owner.login + '.')
   const seen = new Set<string>()
   for (let page = 1; page <= 50; page++) {
     const list = await read(
-      (token ? 'user/repos?affiliation=owner' : 'users/sycu8/repos?type=owner') +
+      (token ? 'user/repos?affiliation=owner' : 'users/' + owner.login + '/repos?type=owner') +
         '&sort=full_name&per_page=100&page=' +
         page,
     )
     const rows = list.filter(
-      (r: any) =>
-        r.owner?.id === 74501360 && /^sycu8\/[\w.-]+$/i.test(r.full_name) && !seen.has(String(r.id)),
+      (r: any) => r.owner?.id === owner.id && ownsRepo(r.full_name) && !seen.has(String(r.id)),
     )
     if (rows.length) {
       const payload = JSON.stringify(
@@ -97,7 +97,7 @@ export async function enrich(db: D1Database, b: any) {
   delete b.blocked
   delete b.architect
   if (!b.project) {
-    if (b.repo || (b.publish && b.publish.repo !== b.repo)) throw Error('Chọn project trước.')
+    if (b.repo || (b.publish && b.publish.repo !== b.repo)) throw Error('Select a project first.')
     return
   }
   const p = await project(db, b.project)
@@ -106,8 +106,8 @@ export async function enrich(db: D1Database, b: any) {
     (b.publish && (p.archived || b.publish.repo !== p.repo || b.publish.sha !== b.sha)) ||
     (b.sha && !/^[0-9a-f]{40}$/.test(b.sha))
   )
-    throw Error('Sai repo hoặc commit của project.')
-  if (secretPattern.test(b.task + b.history)) throw Error('Không gửi khóa vào chat.')
+    throw Error('Project repository or commit mismatch.')
+  if (secretPattern.test(b.task + b.history)) throw Error('Keep keys out of chat.')
   b.scope = 'project:' + p.id
   const words = [
     ...new Set<string>(

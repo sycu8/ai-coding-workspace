@@ -1,8 +1,8 @@
 export function fleetDialog(dialog, popup) {
   dialog(
-    'Cloudspace · Workers và Pages',
-    `<label>Cloudflare API token<input type="password" autocomplete="off" id="cloudKey"></label><p>Quyền đọc Workers Scripts và Pages để xem danh sách. Rollback cần quyền Edit của dịch vụ tương ứng. Khóa chỉ dùng trong cửa sổ này.</p><button class="primary" id="inventory">Tải danh sách</button>
- <p id="cloudStatus" role="status"></p><input id="cloudSearch" type="search" placeholder="Tìm ứng dụng…" hidden><div id="cloudList"></div>`,
+    'Cloudflare · Workers and Pages',
+    `<label>Cloudflare API token<input type="password" autocomplete="off" id="cloudKey"></label><p>List apps with Workers Scripts and Pages read permissions. Rollback requires write access.</p><button class="primary" id="inventory">Load list</button>
+ <p id="cloudStatus" role="status"></p><input id="cloudSearch" type="search" placeholder="Find apps…" hidden><div id="cloudList"></div>`,
   )
   const $ = (s) => popup.querySelector(s),
     key = $('#cloudKey'),
@@ -19,11 +19,11 @@ export function fleetDialog(dialog, popup) {
   let items = []
   async function run(button, body, render) {
     if (!key.value.trim()) {
-      status.textContent = 'Nhập token trước khi tiếp tục.'
+      status.textContent = 'Enter a token first.'
       return
     }
     button.disabled = true
-    status.textContent = 'Đang kết nối Cloudflare…'
+    status.textContent = 'Connecting to Cloudflare…'
     try {
       const r = await fetch('/api/fleet', {
         method: 'POST',
@@ -36,13 +36,13 @@ export function fleetDialog(dialog, popup) {
         body: JSON.stringify(body),
       })
       const data = await r.json()
-      if (!r.ok) throw Error(data.error || 'Không tải được ứng dụng.')
+      if (!r.ok) throw Error(data.error || 'Could not load apps.')
       if (!box.isConnected || !popup.open) return
       status.textContent = ''
       render(data)
     } catch (e) {
       status.textContent =
-        e.message + (body.op === 'rollback' ? ' Kiểm tra lại lịch sử trước khi thử lại.' : '')
+        e.message + (body.op === 'rollback' ? ' Check history before retrying.' : '')
     } finally {
       button.disabled = false
     }
@@ -52,12 +52,12 @@ export function fleetDialog(dialog, popup) {
     run(button, { op: 'history', kind, name }, (d) => {
       box.replaceChildren()
       search.hidden = true
-      element(box, 'button', '← Danh sách').onclick = draw
+      element(box, 'button', '← List').onclick = draw
       element(box, 'h3', name)
-      element(box, 'p', 'Đang phục vụ · ' + d.active)
-      if (!d.versions.length) element(box, 'p', 'Không có bản ổn định cũ để khôi phục.')
+      element(box, 'p', 'Serving · ' + d.active)
+      if (!d.versions.length) element(box, 'p', 'No previous stable release.')
       if (['orange-code', 'orange-code-stage'].includes(name) && kind === 'worker') {
-        element(box, 'p', 'Orange Code chỉ cho xem phiên bản của chính mình.')
+        element(box, 'p', 'Orange Code can only display its own versions.')
         return
       }
       const chooser = element(box, 'div', ''),
@@ -66,7 +66,7 @@ export function fleetDialog(dialog, popup) {
         const choose = element(
           chooser,
           'button',
-          ver.id.slice(0, 8) + ' · ' + new Date(ver.at).toLocaleString('vi-VN'),
+          ver.id.slice(0, 8) + ' · ' + new Date(ver.at).toLocaleString('en-US'),
         )
         choose.onclick = () => {
           detail.replaceChildren()
@@ -74,13 +74,13 @@ export function fleetDialog(dialog, popup) {
           element(
             detail,
             'p',
-            'Đổi 100% traffic production sang ' +
+            'Route all production traffic to ' +
               ver.id +
-              '. Thao tác không khôi phục dữ liệu. Kiểm tra tương thích schema và binding trước khi xác nhận.',
+              '. Data is unchanged. Check schema and binding compatibility first.',
           )
-          const input = element(element(detail, 'label', 'Nhập ' + phrase), 'input', '')
+          const input = element(element(detail, 'label', 'Enter ' + phrase), 'input', '')
           input.autocomplete = 'off'
-          const submit = element(detail, 'button', 'Xác nhận rollback production')
+          const submit = element(detail, 'button', 'Confirm production rollback')
           submit.disabled = true
           submit.className = 'danger'
           input.oninput = () => (submit.disabled = input.value !== phrase)
@@ -97,10 +97,10 @@ export function fleetDialog(dialog, popup) {
                   box,
                   'p',
                   r.verified
-                    ? 'Đã xác minh phiên bản ' + r.active
-                    : 'Đã gửi yêu cầu. Hãy tải lại lịch sử để xác nhận.',
+                    ? 'Verified version ' + r.active
+                    : 'Request sent. Reload history to confirm.',
                 )
-                element(box, 'button', 'Danh sách').onclick = draw
+                element(box, 'button', 'List').onclick = draw
               },
             )
           }
@@ -122,9 +122,9 @@ export function fleetDialog(dialog, popup) {
         card,
         'p',
         (item.kind === 'worker' ? 'Worker' : 'Pages') +
-          (item.updated ? ' · ' + new Date(item.updated).toLocaleString('vi-VN') : ''),
+          (item.updated ? ' · ' + new Date(item.updated).toLocaleString('en-US') : ''),
       )
-      const button = element(card, 'button', 'Lịch sử triển khai')
+      const button = element(card, 'button', 'Deployment history')
       button.onclick = () => history(item, button)
     }
   }
@@ -133,7 +133,7 @@ export function fleetDialog(dialog, popup) {
     run(btn, { op: 'list' }, (r) => {
       items = r.items
       status.textContent =
-        items.length + ' ứng dụng' + (r.errors.length ? ' · Không đọc được ' + r.errors.join(', ') : '')
+        items.length + ' apps' + (r.errors.length ? ' · Unavailable ' + r.errors.join(', ') : '')
       draw()
     })
 }

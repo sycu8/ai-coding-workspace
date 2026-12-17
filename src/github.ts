@@ -1,13 +1,9 @@
+import { owner, ownsRepo } from './identity'
 import { valid, clean, type Files } from './core'
 export async function github(body: any, key: string, method: string) {
   const { repo, sha, base, changes } = body
-  if (
-    typeof repo !== 'string' ||
-    !/^sycu8\/[\w.-]{1,100}$/i.test(repo) ||
-    repo.endsWith('/..') ||
-    repo.endsWith('/.')
-  )
-    throw Error('Chỉ hỗ trợ repo thuộc sycu8.')
+  if (typeof repo !== 'string' || !ownsRepo(repo) || repo.endsWith('/..') || repo.endsWith('/.'))
+    throw Error('Only ' + owner.login + ' repositories are supported.')
   const call = async (path: string, payload?: any) => {
     let r = await fetch('https://api.github.com/repos/' + repo + path, {
       method: payload ? 'POST' : 'GET',
@@ -19,12 +15,12 @@ export async function github(body: any, key: string, method: string) {
       redirect: 'manual',
       body: payload ? JSON.stringify(payload) : undefined,
     })
-    if (!r.ok) throw Error('GitHub ' + r.status + ' · Kiểm tra quyền và tên repo.')
+    if (!r.ok) throw Error('GitHub ' + r.status + ' · Check access and repo name.')
     return r.json<any>()
   }
   if (['prs', 'prInfo', 'approve', 'annotations', 'previewTree'].includes(method)) {
     const meta = await call('')
-    if (!body.projectId || String(meta.id) !== body.projectId) throw Error('Repo không khớp.')
+    if (!body.projectId || String(meta.id) !== body.projectId) throw Error('Repository mismatch.')
     if (method === 'prs')
       return (await call('/pulls?state=open&per_page=40')).map((p: any) => ({
         number: p.number,
@@ -36,9 +32,9 @@ export async function github(body: any, key: string, method: string) {
     const root = '/pulls/' + body.number,
       pr = await call(root)
     if (pr.state !== 'open' || pr.head.sha !== sha || !/^([0-9a-f]{40})$/.test(sha))
-      throw Error('PR đã đổi. Tải lại trước khi duyệt.')
+      throw Error('PR changed. Reload before approving.')
     if (method === 'previewTree') {
-      if (pr.head.repo?.id !== meta.id) throw Error('Chỉ preview nhánh cùng repo.')
+      if (pr.head.repo?.id !== meta.id) throw Error('Preview requires a same-repo branch.')
       const tree = await call('/git/trees/' + sha + '?recursive=1')
       const paths = tree.tree
         .filter(
@@ -79,7 +75,7 @@ export async function github(body: any, key: string, method: string) {
         checks.check_runs.some((c: any) => !['success', 'skipped', 'neutral'].includes(c.conclusion)) ||
         !checks.check_runs.some((c: any) => c.conclusion === 'success')
       )
-        throw Error('Chỉ duyệt PR sẵn sàng, có CI thành công và xác nhận đúng commit.')
+        throw Error('Approval requires a ready PR, successful CI and the confirmed commit.')
       await call(root + '/reviews', { commit_id: sha, event: 'APPROVE' })
       return { ok: true }
     }
@@ -107,7 +103,7 @@ export async function github(body: any, key: string, method: string) {
   if (method === 'tree') {
     const meta = await call('')
     if (body.projectId && String(meta.id) !== body.projectId)
-      throw Error('ID repo đã thay đổi. Đồng bộ lại GitHub.')
+      throw Error('Repository ID changed. Sync GitHub again.')
     let branch = meta.default_branch
     let commit = (await call('/commits/' + encodeURIComponent(branch))).sha
     let data = await call('/git/trees/' + commit + '?recursive=1')
@@ -128,10 +124,10 @@ export async function github(body: any, key: string, method: string) {
       partial: data.truncated || paths.length > 2500,
     }
   }
-  if (!/^[a-f0-9]{40}$/.test(sha)) throw Error('Commit không hợp lệ.')
+  if (!/^[a-f0-9]{40}$/.test(sha)) throw Error('Invalid commit.')
   if (method === 'compare') {
     if (!/^[a-f0-9]{40}$/.test(body.previous) || !Array.isArray(body.paths))
-      throw Error('Thiếu commit so sánh.')
+      throw Error('Missing comparison commit.')
     const data = await call('/compare/' + body.previous + '...' + sha)
     return {
       total: data.total_commits,
@@ -141,18 +137,18 @@ export async function github(body: any, key: string, method: string) {
     }
   }
   if (method === 'file') {
-    if (!valid(body.path)) throw Error('Tệp không hợp lệ.')
+    if (!valid(body.path)) throw Error('Invalid file.')
     let f = await call(
       '/contents/' + body.path.split('/').map(encodeURIComponent).join('/') + '?ref=' + sha,
     )
-    if (f.type !== 'file' || f.size > 50000 || f.encoding !== 'base64') throw Error('Không thể mở tệp.')
+    if (f.type !== 'file' || f.size > 50000 || f.encoding !== 'base64') throw Error('Cannot open file.')
     return {
       text: new TextDecoder('utf8', { fatal: true, ignoreBOM: false }).decode(
         Uint8Array.from(atob(f.content), (c) => c.charCodeAt(0)),
       ),
     }
   }
-  if (!key || method !== 'pr') throw Error('Cần quyền GitHub để mở PR.')
+  if (!key || method !== 'pr') throw Error('GitHub access required to open PRs.')
   let paths = Object.keys(clean(changes))
   if (
     !paths.length ||
@@ -162,10 +158,10 @@ export async function github(body: any, key: string, method: string) {
       ),
     )
   )
-    throw Error('Chỉ tạo PR cho thay đổi mã nguồn thông thường.')
+    throw Error('PRs are limited to ordinary source changes.')
   let info = await call('')
   if (base !== info.default_branch || (await call('/commits/' + encodeURIComponent(base))).sha !== sha)
-    throw Error('Nhánh gốc đã thay đổi. Mở lại repo trước khi tạo PR.')
+    throw Error('Base branch changed. Reopen the repo before creating a PR.')
   const parent = await call('/git/commits/' + sha)
   const tree = await call('/git/trees', {
     base_tree: parent.tree.sha,
