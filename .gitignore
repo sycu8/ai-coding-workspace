@@ -1,0 +1,12 @@
+node_modules/
+dist/
+.dev.vars
+.env*
+.wrangler/
+*.log
+.dev.vars*
+*.pem
+*.key
+.DS_Store
+
+.cloudflare/

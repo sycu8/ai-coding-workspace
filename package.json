@@ -1,0 +1,31 @@
+{
+  "name": "orange-code",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node tools/build.mjs",
+    "test": "node --test tests/*.test.mjs",
+    "dev": "node tools/dev.mjs",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@cloudflare/vite-plugin": "2.1.1",
+    "@cloudflare/workers-types": "^5.20261210.1",
+    "@types/node": "^26.6.12",
+    "cf": "1.1.0",
+    "esbuild": "^0.28.2",
+    "miniflare": "^4.20260730.0",
+    "prettier": "^3.10.3",
+    "typescript": "^5.9.3",
+    "vite": "8.4.4"
+  },
+  "dependencies": {
+    "diff": "^9.0.0",
+    "dompurify": "^3.5.1",
+    "fflate": "^0.8.4",
+    "jose": "^6.3.1",
+    "lucide": "^1.91.0",
+    "marked": "^18.4.1"
+  }
+}

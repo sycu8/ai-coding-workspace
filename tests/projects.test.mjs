@@ -1,0 +1,298 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { build } from 'esbuild'
+import { readFileSync } from 'node:fs'
+import { Miniflare } from 'miniflare'
+import { upsert, events, enrich, remember, chooseFiles, sync } from '../src/projects.ts'
+const result = await build({
+  stdin: {
+    contents:
+      readFileSync('src/index.ts', 'utf8').replace(
+        "import { DurableObject } from 'cloudflare:workers'",
+        'class DurableObject {}',
+      ) + '\nexport {team,vault}',
+    loader: 'ts',
+    resolveDir: process.cwd() + '/src',
+  },
+  platform: 'node',
+  bundle: true,
+  format: 'esm',
+  write: false,
+})
+const { team, vault } = await import(
+  'data:text/javascript;base64,' + Buffer.from(result.outputFiles[0].text).toString('base64')
+)
+test('D1 project memory isolation, rename, file selection, team handoff in both directions', async () => {
+  const mf = new Miniflare({
+    modules: true,
+    script: "export default {fetch(){return new Response('ok')}}",
+    d1Databases: ['DB'],
+  })
+  try {
+    const db = await mf.getD1Database('DB')
+    for (const sql of readFileSync('schema.sql', 'utf8').trim().split('\n')) await db.prepare(sql).run()
+    for (let i of ['1', '2'])
+      await db
+        .prepare(upsert)
+        .bind(i, 'sycu8/repo' + i, 'main', 0, 0)
+        .run()
+    const a = {
+      project: '1',
+      repo: 'sycu8/repo1',
+      sha: 'a'.repeat(40),
+      task: 'change title',
+      history: '',
+      mode: 'edit',
+      model: 'auto',
+      focus: 'page.js',
+      files: { 'page.js': 'old' },
+    }
+    await remember(db, a, 'private first project', 'manual', 'eid')
+    await db.prepare("UPDATE projects SET notes='design decision' WHERE id='1'").run()
+    const b = { ...a, project: '2', repo: 'sycu8/repo2' }
+    await enrich(db, b)
+    assert.equal(b.memory.history.length, 0)
+    assert.equal(b.memory.notes, '')
+    await assert.rejects(enrich(db, { ...a, project: '2' }))
+    await enrich(db, a)
+    assert.equal(a.memory.history.length, 1)
+    assert.equal(a.memory.notes, 'design decision')
+    const orig = global.fetch
+    try {
+      global.fetch = async (url) =>
+        Response.json([
+          {
+            id: 1,
+            owner: { id: 74501360 },
+            full_name: 'sycu8/renamed',
+            default_branch: 'dev',
+            private: false,
+            archived: false,
+          },
+        ])
+      await sync(db, '')
+    } finally {
+      global.fetch = orig
+    }
+    assert.equal((await events(db, '1')).length, 1)
+    assert.equal(
+      (await db.prepare("SELECT notes FROM projects WHERE id='1'").first()).notes,
+      'design decision',
+    )
+    assert.deepEqual(chooseFiles(['x.ts', 'src/hello.ts'], 'change hello.ts', ['x.ts']), [
+      'src/hello.ts',
+    ])
+    const env = { DB: db, HOST: 'local', VAULT: Buffer.alloc(32, 4).toString('base64') }
+    for (const [m, p] of [
+      ['astra', 'sk-'],
+      ['grok', 'xai-'],
+    ])
+      await vault(env, m, p + 'z'.repeat(30))
+    for (const bad of ['openai', 'grok']) {
+      const calls = []
+      env.AI = {
+        run: async (m, q) =>
+          m.includes('clef')
+            ? { answers: { level: 'hard' } }
+            : { response: JSON.stringify({ ok: true, note: 'review OK' }) },
+        gateway: () => ({
+          run: async ({ provider, query }) => {
+            calls.push(provider)
+            if (provider === bad) return new Response('', { status: bad === 'grok' ? 402 : 429 })
+            const messages = query.input || query.messages
+            const plan = messages[0].content.startsWith('Architect')
+            if (!plan) assert.equal(JSON.parse(messages[1].content).plan, 'the plan')
+            return Response.json({
+              output_text: plan
+                ? 'the plan'
+                : JSON.stringify({
+                    summary: 'done',
+                    edits: [{ path: 'page.js', before: 'old', after: 'new' }],
+                  }),
+            })
+          },
+        }),
+      }
+      const stages = []
+      const r = await team(env, a, async (s) => {
+        stages.push(s)
+      })
+      assert.deepEqual(stages, ['plan', 'edit', 'review'])
+      assert.deepEqual(
+        calls,
+        bad === 'openai' ? ['openai', 'grok', 'grok'] : ['openai', 'grok', 'openai'],
+      )
+      assert.equal(r.updated['page.js'], 'new')
+      assert.equal(r.approved, true)
+    }
+  } finally {
+    await mf.dispose()
+  }
+})
+import { listProjects, month, overview, enqueue, checkBudget } from '../src/monitor.ts'
+test('Vietnam billing month and independent budget stops', async () => {
+  assert.equal(month(Date.parse('2026-12-31T17:00:00Z')), Date.parse('2026-12-31T17:00:00Z'))
+  const mf = new Miniflare({
+    modules: true,
+    script: "export default {fetch(){return new Response('ok')}}",
+    d1Databases: ['DB'],
+  })
+  const orig = global.fetch
+  try {
+    const db = await mf.getD1Database('DB')
+    for (const sql of readFileSync('schema.sql', 'utf8').trim().split('\n')) await db.prepare(sql).run()
+    const app = (
+      await import(
+        'data:text/javascript;base64,' + Buffer.from(result.outputFiles[0].text).toString('base64')
+      )
+    ).default
+    let list = [
+      {
+        id: 1,
+        owner: { id: 74501360 },
+        full_name: 'sycu8/test',
+        default_branch: 'main',
+        archived: false,
+        private: false,
+        pushed_at: '2026-12-11',
+      },
+    ]
+    global.fetch = async (url) => {
+      assert.match(url, /users\/sycu8\/repos/)
+      return Response.json(list)
+    }
+    const tick = () => app.scheduled({ cron: '*/15 * * * *' }, { DB: db })
+    await tick()
+    list.push({ ...list[0], id: 2, full_name: 'sycu8/two' })
+    list[0].pushed_at = '2026-12-14'
+    await tick()
+    assert.equal(
+      (await db.prepare("SELECT pushed FROM repo_sync WHERE id='1'").first()).pushed,
+      '2026-12-14',
+    )
+    const task = (i) => ({ project: i, scope: 'project:' + i })
+    await Promise.all([enqueue(db, 'a', task('1')), enqueue(db, 'b', task('2'))])
+    await assert.rejects(enqueue(db, 'c', task('1')), /Agent/)
+    await db.prepare("INSERT INTO project_budget VALUES('1',0.05)").run()
+    await db
+      .prepare("INSERT INTO project_usage VALUES('1',?,'astra','edit',100,40,300,590,0.05)")
+      .bind(Date.now())
+      .run()
+    await assert.rejects(checkBudget(db, '1'), /ngân sách/)
+    await checkBudget(db, '2')
+    const view = await overview(db)
+    assert.equal(view.sync.count, 2)
+    assert.equal(view.rows[0].job, 'queued')
+    assert.equal(view.rows[0].spent, 0.05)
+    assert.equal(view.rows[0].i, 100)
+    assert.equal(view.rows[1].n, 0)
+    assert.equal(view.rows[1].job, 'queued')
+    assert.equal((await listProjects(db)).find((x) => x.id === '1').budget, 'stop')
+    await db
+      .prepare("UPDATE jobs SET state='running',result=? WHERE id='a'")
+      .bind(JSON.stringify({ stage: 'plan' }))
+      .run()
+    await db.prepare("UPDATE project_budget SET usd=0.0625 WHERE id='1'").run()
+    assert.equal(await checkBudget(db, '1'), false)
+    await db.prepare("UPDATE project_budget SET usd=0.06 WHERE id='1'").run()
+    assert.equal(await checkBudget(db, '1'), true)
+    const live = (await listProjects(db)).find((x) => x.id === '1')
+    assert.equal(live.stage, 'plan')
+    assert.equal(live.budget, 'save')
+    let calls = 0
+    const reply = await team(
+      {
+        DB: db,
+        AI: {
+          run: async (model, q) => {
+            calls++
+            assert.match(model, /gemma/)
+            assert.equal(q.max_completion_tokens, 1024)
+            const input = JSON.parse(q.messages[1].content)
+            assert.equal(input.files['a.js'].length, 3600)
+            assert.equal(input.history.length, 700)
+            assert.equal(input.projectMemory.history.length, 1)
+            return { response: 'ok', usage: { input_tokens: 10, output_tokens: 1 } }
+          },
+        },
+      },
+      {
+        project: '1',
+        mode: 'ask',
+        task: 'describe',
+        model: 'auto',
+        history: 'a'.repeat(2000),
+        files: { 'a.js': 'b'.repeat(5000) },
+        focus: 'a.js',
+        memory: { history: [1, 2, 3] },
+      },
+      async () => {},
+    )
+    assert.equal(calls, 1)
+    assert.match(reply.route, /Tiết kiệm/)
+  } finally {
+    global.fetch = orig
+    await mf.dispose()
+  }
+})
+test('Auto attempts at most one repair and reviews the combined change', async () => {
+  const mf = new Miniflare({
+    modules: true,
+    script: "export default {fetch(){return new Response('ok')}}",
+    d1Databases: ['DB'],
+  })
+  try {
+    const db = await mf.getD1Database('DB')
+    for (const sql of readFileSync('schema.sql', 'utf8').trim().split('\n')) await db.prepare(sql).run()
+    let attempts = 0
+    const env = {
+      DB: db,
+      AI: {
+        run: async (model, body) => {
+          if (model.includes('clef')) return { answers: { level: 'hard' } }
+          const prompt = body.messages[0].content
+          if (prompt.startsWith('Architect')) return { response: 'plan' }
+          if (prompt.startsWith('Review')) return { response: '{"ok":true,"note":"ok"}' }
+          const n = attempts++
+          return {
+            response: JSON.stringify({
+              summary: 'change',
+              edits: [{ path: 'src.js', before: n ? 'bad' : 'old', after: n ? 'good' : 'bad' }],
+            }),
+          }
+        },
+      },
+      RUNNER: {
+        newUniqueId: () => 1,
+        get: () => ({
+          command: async (files) => ({
+            exit: files['src.js'] === 'good' ? 0 : 1,
+            stdout: 'one test failed',
+          }),
+        }),
+      },
+    }
+    const stages = []
+    const r = await team(
+      env,
+      {
+        task: 'fix',
+        mode: 'edit',
+        model: 'auto',
+        history: '',
+        test: 'node --test',
+        files: { 'src.js': 'old' },
+        focus: 'src.js',
+        repair: true,
+      },
+      async (s) => stages.push(s),
+    )
+    assert.deepEqual(stages, ['plan', 'edit', 'repair', 'review'])
+    assert.equal(r.updated['src.js'], 'good')
+    assert.equal(r.test.exit, 0)
+    assert.equal(attempts, 2)
+    assert.ok(r.approved)
+  } finally {
+    await mf.dispose()
+  }
+})

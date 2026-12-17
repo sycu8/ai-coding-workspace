@@ -1,0 +1,161 @@
+export type Project = {
+  id: string
+  repo: string
+  branch: string
+  private: number
+  archived: number
+  notes: string
+  updated: number
+}
+export const upsert = `INSERT INTO projects(id,repo,branch,private,archived) VALUES(?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET repo=excluded.repo,branch=excluded.branch,private=excluded.private,archived=excluded.archived`
+export const secretPattern =
+  /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----|(?:gh[pousr]_|github_pat_|sk-|xai-)[a-zA-Z0-9_-]{20,}/
+export async function project(db: D1Database, id: string) {
+  const p = await db.prepare('SELECT * FROM projects WHERE id=?').bind(id).first<Project>()
+  if (!p) throw Error('Không tìm thấy project.')
+  return p
+}
+export async function sync(db: D1Database, token: string) {
+  const read = async (path: string) => {
+    const r = await fetch('https://api.github.com/' + path, {
+      redirect: 'manual',
+      headers: {
+        'User-Agent': 'Orange-Code',
+        Accept: 'application/vnd.github+json',
+        ...(token ? { Authorization: 'Bearer ' + token } : {}),
+      },
+    })
+    if (!r.ok)
+      throw Error(
+        'GitHub ' +
+          r.status +
+          (r.headers.get('x-ratelimit-remaining') === '0'
+            ? ' · Hết hạn mức'
+            : ' · Kiểm tra quyền đọc repo.'),
+      )
+    return r.json<any>()
+  }
+  if (token && (await read('user')).login?.toLowerCase() !== 'sycu8')
+    throw Error('Token phải thuộc sycu8.')
+  const seen = new Set<string>()
+  for (let page = 1; page <= 50; page++) {
+    const list = await read(
+      (token ? 'user/repos?affiliation=owner' : 'users/sycu8/repos?type=owner') +
+        '&sort=full_name&per_page=100&page=' +
+        page,
+    )
+    const rows = list.filter(
+      (r: any) =>
+        r.owner?.id === 74501360 && /^sycu8\/[\w.-]+$/i.test(r.full_name) && !seen.has(String(r.id)),
+    )
+    if (rows.length) {
+      const payload = JSON.stringify(
+        rows.map((r: any) => {
+          seen.add(String(r.id))
+          return [
+            String(r.id),
+            r.full_name,
+            r.default_branch || 'main',
+            +r.private,
+            +r.archived,
+            r.pushed_at || null,
+          ]
+        }),
+      )
+      await db.batch([
+        db
+          .prepare(
+            `INSERT INTO projects(id,repo,branch,private,archived)
+          SELECT json_extract(value,'$[0]'),json_extract(value,'$[1]'),json_extract(value,'$[2]'),json_extract(value,'$[3]'),json_extract(value,'$[4]') FROM json_each(?) WHERE true
+          ON CONFLICT(id) DO UPDATE SET repo=excluded.repo,branch=excluded.branch,private=excluded.private,archived=excluded.archived`,
+          )
+          .bind(payload),
+        db
+          .prepare(
+            "INSERT OR REPLACE INTO repo_sync SELECT json_extract(value,'$[0]'),json_extract(value,'$[5]'),? FROM json_each(?)",
+          )
+          .bind(Date.now(), payload),
+      ])
+    }
+    if (list.length < 100) break
+  }
+  return { count: seen.size }
+}
+export async function events(db: D1Database, id: string, limit = 20) {
+  return (
+    await db
+      .prepare(
+        'SELECT created,sha,task,answer,route FROM project_events WHERE project=? ORDER BY created DESC LIMIT ?',
+      )
+      .bind(id, limit)
+      .all<{ created: number; sha: string; task: string; answer: string; route: string }>()
+  ).results
+}
+export async function enrich(db: D1Database, b: any) {
+  delete b.memory
+  delete b.plan
+  delete b.blocked
+  delete b.architect
+  if (!b.project) {
+    if (b.repo || (b.publish && b.publish.repo !== b.repo)) throw Error('Chọn project trước.')
+    return
+  }
+  const p = await project(db, b.project)
+  if (
+    p.repo !== b.repo ||
+    (b.publish && (p.archived || b.publish.repo !== p.repo || b.publish.sha !== b.sha)) ||
+    (b.sha && !/^[0-9a-f]{40}$/.test(b.sha))
+  )
+    throw Error('Sai repo hoặc commit của project.')
+  if (secretPattern.test(b.task + b.history)) throw Error('Không gửi khóa vào chat.')
+  b.scope = 'project:' + p.id
+  const words = [
+    ...new Set<string>(
+      String(b.task)
+        .toLowerCase()
+        .match(/[\p{L}\d_.-]{4,}/gu) || [],
+    ),
+  ].slice(0, 16)
+  const past = await events(db, p.id, 60)
+  const score = (r: (typeof past)[number]) =>
+    words.filter((w) => (r.task + ' ' + r.answer).toLowerCase().includes(w)).length
+  b.memory = {
+    repo: p.repo,
+    commit: b.sha,
+    notes: p.notes,
+    history: past
+      .sort((a, b) => score(b) - score(a))
+      .slice(0, 3)
+      .map((r) => [r.sha.slice(0, 8), r.task.slice(0, 220), r.answer.slice(0, 420)]),
+  }
+}
+export async function remember(db: D1Database, b: any, answer: string, route: string, id: string) {
+  if (!b.project || !answer || secretPattern.test(answer + b.task)) return
+  const now = Date.now()
+  await db.batch([
+    db
+      .prepare('INSERT OR IGNORE INTO project_events VALUES(?,?,?,?,?,?,?)')
+      .bind(id, b.project, now, b.sha || '', b.task, answer.slice(0, 16000), route),
+    db.prepare('UPDATE projects SET updated=? WHERE id=?').bind(now, b.project),
+  ])
+}
+export function chooseFiles(paths: string[], task: string, loaded: string[]) {
+  const words =
+    task
+      .toLowerCase()
+      .match(/[\p{L}\d_.-]{3,}/gu)
+      ?.slice(0, 20) ?? []
+  const ranked = paths
+    .filter((p) => !loaded.includes(p))
+    .map((p) => ({
+      p,
+      n:
+        words.reduce((n, w) => n + (p.toLowerCase().includes(w) ? (w.includes('.') ? 12 : 3) : 0), 0) +
+        (/^(README.md|src\/index.ts|index.html|package.json)$/i.test(p) ? 1 : 0),
+    }))
+  return ranked
+    .filter((r) => r.n > 1 || (!loaded.length && r.n))
+    .sort((a, b) => b.n - a.n)
+    .slice(0, 3)
+    .map((r) => r.p)
+}

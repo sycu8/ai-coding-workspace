@@ -1,0 +1,195 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { Miniflare } from 'miniflare'
+import { generateKeyPair, exportJWK, SignJWT } from 'jose'
+import { readFileSync } from 'node:fs'
+import { gunzipSync } from 'node:zlib'
+test('Worker Access JWT, origin and isolation', async () => {
+  const { privateKey, publicKey } = await generateKeyPair('RS256')
+  const jwk = { ...(await exportJWK(publicKey)), kid: 'test' }
+  const domain = 'https://code.orangecloud.vn',
+    iss = 'https://demo.cloudflareaccess.com'
+  const mf = new Miniflare({
+    modules: true,
+    script: readFileSync('dist/worker.js', 'utf8').replace(
+      /(\w+) as default};\s*$/,
+      (_, worker) =>
+        worker +
+        ' as originalWorker};' +
+        `export default {fetch(req,env,ctx){
+      env.AI={run:async()=>({answers:{level:'hard'},usage:{input_tokens:12}}),
+       gateway:()=>({run:async ({provider,headers,query})=>{
+       if(query.max_tokens===512 || query.max_output_tokens===512){
+         await env.DB.prepare("INSERT INTO mock_calls VALUES(?)").bind(provider).run()
+       }
+       if(!query.stream){
+         if(provider==='openai')return Response.json({output_text:JSON.stringify({notes:{title:'text'}})})
+         if(!JSON.stringify(query).includes('notes')) throw Error('no draft')
+         return Response.json({choices:[{message:{content:JSON.stringify({notes:{title:'text',count:'integer'}})}}]})
+       }
+       if(!headers.Authorization.startsWith(provider==='openai'?'Bearer sk-':'Bearer xai-')) throw Error('missing key')
+       if(provider==='openai')return new Response('',{status:429})
+       return new Response('data: {"choices":[{"delta":{"content":"OK"}}],"usage":{"prompt_tokens":12,"completion_tokens":2}}\\n\\ndata: [DONE]\\n\\n')
+      }})}
+      return ${worker}.fetch(req,env,ctx)
+    }}`,
+    ),
+    compatibilityDate: '2026-07-01',
+    bindings: {
+      VAULT: Buffer.alloc(32, 77).toString('base64'),
+      AUD: 'workspace',
+      ISSUER: iss,
+      OWNER: 'owner@example.org',
+      HOST: 'code.orangecloud.vn',
+    },
+    d1Databases: ['DB'],
+    durableObjects: { RUNNER: 'Runner', AGENT: 'Agent' },
+    outboundService: async (r) => {
+      if (r.url === 'https://api.openai.com/v1/models')
+        return Response.json({ data: [{ id: 'gpt-6.3-astra' }] })
+      if (r.url === 'https://api.x.ai/v1/models') return new Response('private', { status: 401 })
+      assert.equal(r.url, iss + '/cdn-cgi/access/certs')
+      return Response.json({ keys: [jwk] })
+    },
+  })
+  try {
+    const db = await mf.getD1Database('DB')
+    for (let sql of readFileSync('schema.sql', 'utf8').trim().split('\n')) await db.prepare(sql).run()
+    await db
+      .prepare("INSERT INTO settings VALUES('ui-00',?)")
+      .bind(readFileSync('dist/ui.gz', 'base64'))
+      .run()
+    async function headers(email = 'owner@example.org', aud = 'workspace') {
+      let jwt = await new SignJWT({ email })
+        .setProtectedHeader({ alg: 'RS256', kid: 'test' })
+        .setIssuer(iss)
+        .setAudience(aud)
+        .setExpirationTime('1m')
+        .sign(privateKey)
+      return { 'CF-Access-Jwt-Assertion': jwt }
+    }
+    let owner = await headers()
+    for (const path of ['/api/center', '/api/finance', '/manifest.webmanifest', '/sw.js', '/icon.svg']) {
+      assert.equal((await mf.dispatchFetch(domain + path)).status, 403)
+      assert.equal((await mf.dispatchFetch(domain + path, { headers: owner })).status, 200)
+    }
+    const rpc = await mf.dispatchFetch(domain + '/mcp', {
+      method: 'POST',
+      headers: { ...owner, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: 1, jsonrpc: '2.0', method: 'tools/list' }),
+    })
+    assert.equal((await rpc.json()).result.tools.length, 2)
+
+    for (let h of [{}, await headers('intruder@example.org'), await headers(undefined, 'wrong')])
+      assert.equal((await mf.dispatchFetch(domain + '/', { headers: h })).status, 403)
+    let ui = await mf.dispatchFetch(domain + '/', { headers: owner })
+    assert.equal(ui.status, 200)
+    assert.equal(await ui.text(), gunzipSync(readFileSync('dist/ui.gz')).toString())
+    assert.equal(
+      (await mf.dispatchFetch(domain + '/api/terminal', { method: 'POST', headers: owner })).status,
+      403,
+    )
+    let status = await mf.dispatchFetch(domain + '/api/status', { headers: owner })
+    assert.deepEqual((await status.json()).models, ['auto', 'gemma'])
+    const keyRequest = (model, value, origin = domain) =>
+      mf.dispatchFetch(domain + '/api/keys', {
+        method: 'POST',
+        headers: { ...owner, 'x-orange': '1', origin, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model, value }),
+      })
+    for (let [model, prefix] of [
+      ['astra', 'sk-'],
+      ['grok', 'xai-'],
+    ]) {
+      let value = prefix + 'x'.repeat(35)
+      assert.equal((await keyRequest(model, value, 'https://other.org')).status, 403)
+      assert.equal((await keyRequest(model, 'cookie')).status, 400)
+      assert.deepEqual(await (await keyRequest(model, value)).json(), { ok: true })
+      let stored = () =>
+        db
+          .prepare('SELECT value FROM settings WHERE key=?')
+          .bind('key-' + model)
+          .first('value')
+      const one = await stored()
+      assert.ok(one && !one.includes(value))
+      await keyRequest(model, value)
+      assert.notEqual(await stored(), one)
+      const status = await (await mf.dispatchFetch(domain + '/api/status', { headers: owner })).json()
+      assert.ok(status.models.includes(model) && !JSON.stringify(status).includes(value))
+      assert.equal((await keyRequest(model, null)).status, 200)
+      assert.equal(await stored(), null)
+    }
+    for (const [model, prefix] of [
+      ['astra', 'sk-'],
+      ['grok', 'xai-'],
+    ])
+      await keyRequest(model, prefix + 'x'.repeat(35))
+    await db.prepare('CREATE TABLE mock_calls(provider TEXT)').run()
+    const run = () =>
+      mf.dispatchFetch(domain + '/api/compare', {
+        method: 'POST',
+        headers: { ...owner, 'x-orange': '1', origin: domain, 'Content-Type': 'application/json' },
+        body: '{}',
+      })
+    await Promise.all([run(), run()])
+    const existing = await (await run()).json()
+    assert.equal(existing.run.rows.length, 2)
+    assert.equal(existing.run.rows[0].status, 429)
+    assert.equal(existing.run.rows[1].status, 200)
+    assert.deepEqual(
+      (await db.prepare('SELECT provider FROM mock_calls ORDER BY provider').all()).results,
+      [{ provider: 'grok' }, { provider: 'openai' }],
+    )
+    const checks = await (
+      await mf.dispatchFetch(domain + '/api/check', {
+        method: 'POST',
+        headers: { ...owner, 'x-orange': '1', origin: domain, 'Content-Type': 'application/json' },
+        body: '{}',
+      })
+    ).json()
+    assert.equal(checks[0].available, true)
+    assert.equal(checks[1].status, 401)
+    assert.ok(!JSON.stringify(checks).includes('private'))
+    const stream = await mf.dispatchFetch(domain + '/api/stream', {
+      method: 'POST',
+      headers: { ...owner, 'x-orange': '1', origin: domain, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model: 'auto',
+        mode: 'ask',
+        task: 'test',
+        test: '',
+        history: '',
+        files: {},
+        focus: '',
+      }),
+    })
+    const lines = (await stream.text())
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line))
+    assert.equal(lines[0].t, 'OK')
+    assert.equal(lines.at(-1).model, 'grok')
+    assert.match(lines.at(-1).route, /astra → grok/)
+    const metrics = await (await mf.dispatchFetch(domain + '/api/metrics', { headers: owner })).json()
+    assert.equal(metrics.models.length, 2)
+    assert.equal(metrics.models.find((m) => m.model === 'grok').o, 2)
+    assert.ok(!JSON.stringify(metrics).includes('sk-'))
+    const plan = await (
+      await mf.dispatchFetch(domain + '/api/design', {
+        method: 'POST',
+        headers: { ...owner, 'x-orange': '1', origin: domain, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ task: 'notes' }),
+      })
+    ).json()
+    assert.deepEqual(plan.tables, { notes: { title: 'text', count: 'integer' } })
+    assert.match(plan.ddl, /CREATE TABLE "app_notes"/)
+    const resp = await mf.dispatchFetch(domain + '/api/terminal', {
+      method: 'POST',
+      headers: { ...owner, 'x-orange': '1', origin: domain, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ files: { '.env': 'foo' }, cmd: 'ls' }),
+    })
+    assert.equal(resp.status, 400)
+  } finally {
+    await mf.dispose()
+  }
+})
