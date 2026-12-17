@@ -4,7 +4,7 @@
 
 A nonprofit project by [OrangeCloud.vn](https://orangecloud.vn) · [Star on GitHub](https://github.com/sycu8/ai-coding-workspace) · [Buy Me a Coffee](https://buymeacoffee.com/sycule)
 
-**An AI coding workspace on Cloudflare Workers**
+**Open-source, self-hosted AI coding workspace built entirely on Cloudflare**
 
 Explore a repository, ask for a change, run tests and inspect the result from a desktop or phone.
 
@@ -46,7 +46,7 @@ Each GitHub repository gets its own project. Pick a file and try a focused reque
 
 ## Workers AI routing
 
-**Workers AI · Smart** uses local rules to avoid a paid classification request. The default coding workflow plans and reviews with Gemma and edits with GLM. On a quota error before output starts, GLM or Granite can fall back to Gemma. Select **Auto · All providers** to make configured external providers available for supported tasks.
+**Workers AI · Smart** uses local rules to avoid a paid classification request. Ask defaults to Workers AI. In Agent mode with both provider keys saved, **GPT + Grok** uses GPT-6.3 Astra to plan, Grok 4.7 to edit and Gemma to review. Quota errors can hand the task to the other provider before falling back to Workers AI. A manual selection takes priority. Choose **Workers AI · Smart** for Gemma planning and review with GLM edits. On a quota error before output starts, GLM or Granite can fall back to Gemma. Select **Auto · All providers** to make configured external providers available for supported tasks.
 
 | Task | Default model | USD / million input | USD / million output |
 | --- | --- | ---: | ---: |

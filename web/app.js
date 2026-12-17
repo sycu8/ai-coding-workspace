@@ -197,6 +197,29 @@ async function api(path, b) {
   if (!r.ok || data.error) throw Error(data.error || 'Connection failed')
   return data
 }
+let manualModel = false
+function syncModel() {
+  if (publicDemo) return
+  const picker = $('#model'),
+    pair = picker.querySelector('[value="pair"]')
+  const both = info.models.includes('astra') && info.models.includes('grok')
+  pair.hidden = pair.disabled = mode !== 'edit' || !both
+  if (picker.selectedOptions[0]?.disabled) manualModel = false
+  if (!manualModel) {
+    const external = info.models.some((m) => m === 'astra' || m === 'grok')
+    picker.value = mode === 'edit' && external ? (both ? 'pair' : 'auto') : 'workers'
+  }
+  picker.title =
+    picker.value === 'pair'
+      ? 'GPT-6.3 Astra plans · Grok 4.7 edits · Gemma reviews'
+      : picker.selectedOptions[0]?.textContent || ''
+  if (picker.value === 'pair') $('#note').textContent = picker.title
+}
+$('#model').addEventListener('change', () => {
+  manualModel = true
+  sidebar()
+  syncModel()
+})
 async function status() {
   info = await api('status')
   $('#name').textContent = info.user.split('@')[0]
@@ -207,6 +230,7 @@ async function status() {
       ? 'Local preview'
       : 'Cloudflare Access'
   all('#model option').forEach((o) => (o.disabled = !info.models.includes(o.value)))
+  syncModel()
 }
 const btn = (act, i, title, active = false) =>
   '<button class="' +
@@ -277,6 +301,7 @@ function sidebar() {
       Object.keys(state.files).length +
       ' open files'
     : 'Sample project · Changes stay in this session'
+  syncModel()
 }
 const tips = publicDemo
   ? ['Make the button orange', 'Preview on mobile', 'Reset the sample']
@@ -851,7 +876,7 @@ async function keys() {
           )
         })
         .join('') +
-      '<button data-act="checkKeys">Check connections</button><div id="connection"></div><p>Keys are encrypted. Auto may send code to GPT or Grok. A quota error can switch to another configured provider and then Gemma. Verify model access after saving.</p>',
+      '<button data-act="checkKeys">Check connections</button><div id="connection"></div><p>Keys are encrypted. Agent defaults to GPT-6.3 Astra for planning and Grok 4.7 for edits when both keys are saved. Auto can also send code to external providers. Select Workers AI · Smart for Cloudflare-only routing. A quota error can switch to another configured provider and then Gemma. Verify model access after saving.</p>',
   )
   for (const button of all('#popup [data-key],#popup [data-drop]'))
     button.onclick = async () => {
@@ -1536,6 +1561,7 @@ async function openProject(p, refresh = false) {
     } else $('#task').value = projectTabs.get(p.id)?.draft || ''
     state.archived = project.archived
     mode = 'ask'
+    manualModel = false
     $('#model').value = 'workers'
     popup.close()
     show('chat')

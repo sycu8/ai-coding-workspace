@@ -1,5 +1,6 @@
 # 1.1.0 beta
 
+- Agent mode pairs GPT-6.3 Astra planning with Grok 4.7 edits when both keys are configured. Workers AI remains available independently.
 - English interface, sample project and onboarding guide.
 - Workers AI routing for coding, planning and conversation, standalone transcription and image OCR.
 - Optional GitHub OAuth with PKCE, owner validation and automatic public repository sync.
