@@ -1,0 +1,15 @@
+# Orange Code v1.0.0
+
+[Try the demo](https://workspace.orangecloud.vn/demo) · [Self-hosting](https://github.com/sycu8/ai-coding-workspace/blob/v1.0.0/SELF_HOSTING.md)
+
+First public release of Orange Code, an AI coding workspace for Cloudflare Workers.
+
+- Explore GitHub projects, edit files, compare changes and preview on desktop or mobile.
+- Route requests across OpenAI, Grok and Workers AI with quota fallback and cost tracking.
+- Run background tasks and sandboxed checks. Review changes before merging or deploying.
+- Turn screenshots and sampled video frames into coding tasks.
+- Deploy an isolated UI demo or configure your private backend behind Cloudflare Access.
+
+The public demo uses local examples. Live AI, private repositories and command execution require a configured private deployment. The user interface is in Vietnamese. Documentation is available in English and Vietnamese.
+
+Released under the MIT License.

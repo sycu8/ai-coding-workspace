@@ -1,0 +1,368 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Orange Code — AI coding workspace trên Cloudflare Workers</title>
+    <meta
+      name="description"
+      content="Thử chỉnh code, xem diff và preview ngay trên trình duyệt. Tự triển khai Orange Code với GitHub, OpenAI, Grok và Workers AI."
+    />
+    <link rel="icon" href="/icon.svg" />
+    <meta name="theme-color" content="#faf9f5" />
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: #faf9f5;
+        color: #1a211e;
+        font:
+          16px/1.55 Arial,
+          sans-serif;
+      }
+      a {
+        color: inherit;
+        text-decoration: none;
+      }
+      nav,
+      footer,
+      .wrap {
+        width: min(1140px, 92%);
+        margin: auto;
+      }
+      nav,
+      footer,
+      .brand,
+      .actions,
+      .btn {
+        display: flex;
+        align-items: center;
+        gap: 22px;
+      }
+      nav,
+      footer {
+        height: 80px;
+        font-size: 14px;
+      }
+      nav {
+        border-bottom: 1px solid #dedfd7;
+      }
+      .brand {
+        font-weight: 720;
+        font-size: 21px;
+        letter-spacing: -1px;
+        margin-right: auto;
+        gap: 10px;
+      }
+      .brand img {
+        width: 34px;
+      }
+      nav a:hover,
+      footer a:hover {
+        color: #c0440b;
+      }
+      .btn {
+        display: inline-flex;
+        background: #172821;
+        color: white;
+        padding: 13px 21px;
+        border-radius: 10px;
+        gap: 16px;
+        font-weight: bold;
+        font-size: 15px;
+        transition: 0.18s;
+      }
+      .btn:hover {
+        background: #344d42;
+        color: white;
+        transform: translateY(-2px);
+      }
+      nav .btn {
+        padding: 9px 15px;
+        font-size: 14px;
+      }
+      .hero {
+        text-align: center;
+        padding: 62px 10px 44px;
+        background: radial-gradient(ellipse closest-side at 50% 105%, #ffd7b4, transparent 98%);
+      }
+      .tag,
+      small {
+        font: 600 12px/1.6 monospace;
+        letter-spacing: 1px;
+        color: #994016;
+      }
+      .tag {
+        display: inline-block;
+        border: 1px solid #eed4be;
+        background: #fff5e9;
+        padding: 4px 11px;
+        border-radius: 20px;
+      }
+      h1 {
+        font-size: clamp(44px, 6.25vw, 92px);
+        letter-spacing: -0.065em;
+        line-height: 1.07;
+        margin: 24px auto;
+      }
+      em {
+        color: #dd500e;
+        font: italic 1.06em Georgia;
+        letter-spacing: -0.055em;
+      }
+      p {
+        color: #536059;
+        margin: 0 auto 24px;
+      }
+      .hero p {
+        max-width: 610px;
+        font-size: clamp(16px, 1.5vw, 20px);
+        text-wrap: balance;
+      }
+      .actions {
+        justify-content: center;
+        gap: 12px;
+      }
+      .secondary {
+        background: white;
+        color: #1a211e;
+        border: 1px solid #d7d9cf;
+      }
+      .stage {
+        background: #f0e8dd;
+        border: 1px solid #e4d7c8;
+        border-radius: 24px;
+        padding: 13px;
+        box-shadow: 0 28px 65px -29px #4329144a;
+        overflow: hidden;
+      }
+      .shot {
+        display: block;
+        position: relative;
+        aspect-ratio: 1440/900;
+        overflow: hidden;
+        border-radius: 13px;
+        background: #fff;
+      }
+      .shot iframe {
+        border: 0;
+        position: absolute;
+        inset: 0;
+        width: 1440px;
+        height: 900px;
+        pointer-events: none;
+        transform-origin: 0 0;
+      }
+      .caption {
+        display: flex;
+        justify-content: space-between;
+        padding: 14px 4px;
+        color: #56645c;
+        font-size: 14px;
+      }
+      .caption a {
+        color: #b33c08;
+        font-weight: bold;
+      }
+      .features {
+        padding: 80px 0;
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 40px;
+      }
+      article {
+        border-top: 1px solid #c8cec6;
+        padding-top: 24px;
+      }
+      h2 {
+        font-size: 26px;
+        letter-spacing: -1px;
+        margin: 12px 0;
+      }
+      .deploy {
+        background: #17352b;
+        color: white;
+        border-radius: 24px;
+        padding: 52px;
+        text-align: center;
+      }
+      .deploy h2 {
+        font-size: clamp(26px, 4vw, 46px);
+        line-height: 1.16;
+        letter-spacing: -0.045em;
+      }
+      .deploy p {
+        color: #d3e0d7;
+        max-width: 600px;
+      }
+      .deploy a {
+        background: #fff4e6;
+        color: #1a211e;
+      }
+      footer {
+        height: 110px;
+        color: #47574c;
+      }
+      footer span {
+        margin-right: auto;
+      }
+      @media (max-width: 700px) {
+        nav,
+        footer {
+          gap: 14px;
+          font-size: 13px;
+        }
+        nav {
+          height: 68px;
+        }
+        .brand {
+          font-size: 18px;
+          gap: 6px;
+        }
+        .brand img {
+          width: 28px;
+        }
+        nav .btn {
+          padding: 7px 10px;
+          font-size: 13px;
+        }
+        nav .doc {
+          display: none;
+        }
+        .hero {
+          padding: 46px 12px 32px;
+        }
+        h1 {
+          font-size: clamp(34px, 9.5vw, 60px);
+        }
+        .actions .btn {
+          padding: 12px 13px;
+          gap: 8px;
+          font-size: 14px;
+        }
+        .stage {
+          padding: 6px;
+          border-radius: 13px;
+        }
+        .shot {
+          border-radius: 8px;
+        }
+        .caption {
+          font-size: 12px;
+        }
+        .features {
+          grid-template-columns: 1fr;
+          padding: 42px 0;
+          gap: 5px;
+        }
+        article {
+          padding-top: 14px;
+        }
+        .deploy {
+          padding: 30px 18px;
+        }
+        footer {
+          flex-wrap: wrap;
+          gap: 10px;
+        }
+        footer span {
+          width: 100%;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <nav>
+      <a href="/" class="brand"><img src="/icon.svg" alt="" />Orange Code</a
+      ><a class="doc" href="#features">Tính năng</a
+      ><a href="https://github.com/sycu8/ai-coding-workspace">GitHub →</a
+      ><a class="btn" href="/demo">Dùng thử</a>
+    </nav>
+    <main>
+      <section class="hero">
+        <a class="tag" href="https://github.com/sycu8/ai-coding-workspace/releases"
+          >v1.0.0 · MIT · CLOUDFLARE WORKERS</a
+        >
+        <h1>Viết code cùng AI.<br /><em>Xem ngay thay đổi.</em></h1>
+        <p>
+          Mở repo GitHub, giao việc cho AI và xem bản sửa ngay trong trình duyệt. Bạn quyết định khi nào
+          merge và deploy.
+        </p>
+        <div class="actions">
+          <a class="btn" href="/demo">Mở bản demo <span>→</span></a
+          ><a class="btn secondary" href="#deploy">Tự triển khai ↓</a>
+        </div>
+      </section>
+      <div class="wrap">
+        <div class="stage">
+          <a class="shot" href="/demo" aria-label="Mở dự án mẫu Mộc"
+            ><iframe
+              src="/demo?preview"
+              title="Giao diện Orange Code với dự án Mộc"
+              inert
+              tabindex="-1"
+            ></iframe
+          ></a>
+        </div>
+        <div class="caption">
+          <span>Mộc · Dự án mẫu, không cần API key</span><a href="/demo">Thử chỉnh sửa →</a>
+        </div>
+        <section class="features" id="features">
+          <article>
+            <small>01 / GITHUB</small>
+            <h2>Mỗi repo một project</h2>
+            <p>
+              Mở tệp và xem quan hệ phụ thuộc. Agent dùng ngữ cảnh của project bạn đang chọn để đề xuất
+              thay đổi.
+            </p>
+          </article>
+          <article>
+            <small>02 / AI GATEWAY</small>
+            <h2>Chọn model theo việc</h2>
+            <p>
+              So sánh tốc độ và chi phí ước tính của OpenAI, Grok và Workers AI. Chuyển nhà cung cấp khi
+              hết hạn mức trước lúc trả lời.
+            </p>
+          </article>
+          <article>
+            <small>03 / REVIEW</small>
+            <h2>Kiểm tra trước khi merge</h2>
+            <p>
+              Đọc diff, chạy test trong sandbox và xem giao diện trên màn hình nhỏ. Bạn duyệt từng lần
+              phát hành.
+            </p>
+          </article>
+        </section>
+        <section id="deploy" class="deploy">
+          <h2>Workspace trên tài khoản của bạn</h2>
+          <p>
+            Nút Deploy tạo bản demo. Để kết nối AI, repo riêng và terminal, hãy cấu hình backend và
+            Cloudflare Access theo hướng dẫn.
+          </p>
+          <div class="actions">
+            <a
+              class="btn"
+              href="https://deploy.workers.cloudflare.com/?url=https://github.com/sycu8/ai-coding-workspace"
+              >Deploy →</a
+            ><a class="btn" href="https://github.com/sycu8/ai-coding-workspace/blob/main/SELF_HOSTING.md"
+              >Hướng dẫn →</a
+            >
+          </div>
+        </section>
+      </div>
+    </main>
+    <footer>
+      <span>© 2026 Cuong Le Sy</span
+      ><a href="https://github.com/sycu8/ai-coding-workspace/blob/main/LICENSE">MIT License</a
+      ><a href="https://github.com/sycu8/ai-coding-workspace/blob/main/README.en.md">English docs →</a>
+    </footer>
+    <script>
+      const frame = document.querySelector('iframe')
+      new ResizeObserver(
+        ([e]) => (frame.style.transform = 'scale(' + e.contentRect.width / 1440 + ')'),
+      ).observe(frame.parentElement)
+    </script>
+  </body>
+</html>

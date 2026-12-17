@@ -141,7 +141,8 @@ const sample = () => ({
   test: 'test -s style.css && test -s app.js && grep -qi "<html" index.html',
   job: null,
 })
-const store = 'orange-code-v1'
+const publicDemo = location.pathname === '/demo'
+const store = publicDemo ? 'orange-sample-v1' : 'orange-code-v1'
 let state = JSON.parse(sessionStorage.getItem(store) || 'null') || sample()
 let logs =
   'Orange Code · Linux sandbox  /tmp/work\nMỗi lệnh chạy trong phiên riêng. Gõ help để xem hướng dẫn.\n'
@@ -199,7 +200,11 @@ async function status() {
   info = await api('status')
   $('#name').textContent = info.user.split('@')[0]
   $('#avatar').textContent = info.user.slice(0, 2).toUpperCase()
-  $('#access').textContent = info.local ? 'Kiểm thử cục bộ' : 'Cloudflare Access'
+  $('#access').textContent = publicDemo
+    ? 'Dự án mẫu'
+    : info.local
+      ? 'Kiểm thử cục bộ'
+      : 'Cloudflare Access'
   all('#model option').forEach((o) => (o.disabled = !info.models.includes(o.value)))
 }
 const btn = (act, i, title, active = false) =>
@@ -251,7 +256,9 @@ function sidebar() {
       )
       .reverse()
       .join('') || '<div style="padding:8px 10px"><small>Chưa có tác vụ</small></div>'
-  $('#title').textContent = thread()[0]?.text.slice(0, 48) || 'Tác vụ mới'
+  $('#title').textContent = publicDemo
+    ? 'Demo · Không gọi AI'
+    : thread()[0]?.text.slice(0, 48) || 'Tác vụ mới'
   $('#count').textContent = Object.keys(diff()).length || ''
   $('#context').innerHTML = state.focus
     ? '<button data-act="code">' + icon('FileCode2') + escape(state.focus.split('/').pop()) + '</button>'
@@ -270,11 +277,9 @@ function sidebar() {
       ' tệp đã mở'
     : 'Dự án mẫu · Thay đổi được lưu trong phiên này'
 }
-const tips = [
-  'Giải thích cấu trúc dự án',
-  'Tinh chỉnh giao diện trang chủ',
-  'Kiểm tra hiển thị trên mobile',
-]
+const tips = publicDemo
+  ? ['Đổi màu nút sang cam', 'Xem giao diện mobile', 'Khôi phục mẫu Mộc']
+  : ['Giải thích cấu trúc dự án', 'Tinh chỉnh giao diện trang chủ', 'Kiểm tra hiển thị trên mobile']
 function chat() {
   const t = thread(),
     el = $('#thread')
@@ -689,6 +694,27 @@ async function send() {
   }
   const task = $('#task').value.trim()
   if (!task) return $('#task').focus()
+  if (publicDemo) {
+    let text = 'Demo chạy trong trình duyệt. Thử gõ **đổi màu nút**, **mobile** hoặc **khôi phục**.'
+    if (/khôi phục|reset/i.test(task)) {
+      state = sample()
+      narrow = false
+      text = 'Đã khôi phục bản mẫu.'
+    } else if (/màu|cam|orange/i.test(task)) {
+      const patch = '\n#see {background:#ff661f;color:#191f17}'
+      if (!state.files['style.css'].includes(patch)) state.files['style.css'] += patch
+      text = 'Đã đổi màu nút trong `style.css`. Chọn **Diff** để xem thay đổi.'
+    } else if (/mobile|điện thoại/i.test(task)) {
+      narrow = true
+      text = 'Đã bật preview di động.'
+    }
+    thread().push({ user: true, text: task }, { text })
+    $('#task').value = ''
+    chat()
+    save()
+    show('preview')
+    return
+  }
   const history = thread()
     .slice(-4)
     .map((m) => m.text)
@@ -1980,6 +2006,10 @@ document.addEventListener('click', async (ev) => {
       chat()
     }
     if (tip !== undefined) {
+      if (publicDemo) {
+        $('#task').value = tips[tip]
+        return send()
+      }
       mode = tip === '1' ? 'edit' : 'ask'
       $('#task').value = tips[tip]
       chat()
@@ -2039,12 +2069,31 @@ visualViewport?.addEventListener('resize', () => {
   if (visualViewport.scale === 1)
     document.documentElement.style.setProperty('--vh', visualViewport.height + 'px')
 })
+if (publicDemo) {
+  $('#task').placeholder = 'Thử gõ “đổi màu nút” hoặc “mobile”'
+  $('#title').textContent = 'Demo · Không gọi AI'
+  $('#mode').style.display = 'none'
+  $('#model').replaceChildren(new Option('Demo', 'auto'))
+  document.querySelectorAll('[data-act]').forEach((el) => {
+    if (
+      'apps keys connect logout projects upload archive usage toolsPanel center term mobileterm'
+        .split(' ')
+        .includes(el.dataset.act)
+    )
+      el.style.display = 'none'
+  })
+  const back = document.createElement('a')
+  back.href = '/'
+  back.textContent = '← Trang chủ'
+  back.style.cssText = 'color:#b7400d;font-size:12px;white-space:nowrap;margin-left:12px'
+  $('#title').after(back)
+}
 log('')
 show('chat')
 chat()
 desk()
 status().catch((e) => toast(e.message))
-if (location.protocol === 'https:' && navigator.serviceWorker)
+if (!publicDemo && location.protocol === 'https:' && navigator.serviceWorker)
   navigator.serviceWorker.register('/sw.js').catch(() => {})
 if (location.search === '?center=alerts') launch('inbox').catch((e) => toast(e.message))
 if (state.job) {

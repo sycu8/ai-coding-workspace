@@ -8,11 +8,15 @@
 
 Từ một yêu cầu trong repo đến bản diff, kiểm thử và bản xem trước ngay trên trình duyệt.
 
+[![MIT](https://img.shields.io/badge/License-MIT-18765D)](LICENSE)
+[![Release](https://img.shields.io/github/v/release/sycu8/ai-coding-workspace)](https://github.com/sycu8/ai-coding-workspace/releases/latest)
 [![Checks](https://github.com/sycu8/ai-coding-workspace/actions/workflows/checks.yml/badge.svg)](https://github.com/sycu8/ai-coding-workspace/actions/workflows/checks.yml)
 ![Cloudflare Workers](https://img.shields.io/badge/Workers-F38020?logo=cloudflare&logoColor=white)
 ![Workers AI](https://img.shields.io/badge/Workers_AI-24292f?logo=cloudflare&logoColor=orange)
 ![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?logo=typescript&logoColor=white)
 ![Node.js](https://img.shields.io/badge/Node.js-24-3C873A?logo=nodedotjs&logoColor=white)
+
+[Trang giới thiệu](https://workspace.orangecloud.vn/) · **[Dùng thử trực tiếp](https://workspace.orangecloud.vn/demo)** · [Changelog](CHANGELOG.md)
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/sycu8/ai-coding-workspace)
 
