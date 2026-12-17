@@ -172,13 +172,13 @@ test('Vietnam billing month and independent budget stops', async () => {
     )
     const task = (i) => ({ project: i, scope: 'project:' + i })
     await Promise.all([enqueue(db, 'a', task('1')), enqueue(db, 'b', task('2'))])
-    await assert.rejects(enqueue(db, 'c', task('1')), /Agent/)
+    await assert.rejects(enqueue(db, 'c', task('1')), /agent/i)
     await db.prepare("INSERT INTO project_budget VALUES('1',0.05)").run()
     await db
       .prepare("INSERT INTO project_usage VALUES('1',?,'astra','edit',100,40,300,590,0.05)")
       .bind(Date.now())
       .run()
-    await assert.rejects(checkBudget(db, '1'), /ngân sách/)
+    await assert.rejects(checkBudget(db, '1'), /budget/)
     await checkBudget(db, '2')
     const view = await overview(db)
     assert.equal(view.sync.count, 2)
@@ -229,7 +229,7 @@ test('Vietnam billing month and independent budget stops', async () => {
       async () => {},
     )
     assert.equal(calls, 1)
-    assert.match(reply.route, /Tiết kiệm/)
+    assert.match(reply.route, /Savings/)
   } finally {
     global.fetch = orig
     await mf.dispose()
@@ -295,4 +295,47 @@ test('Auto attempts at most one repair and reviews the combined change', async (
   } finally {
     await mf.dispose()
   }
+})
+test('Workers Smart uses separate planning, editing and review models and stays on Workers AI', async () => {
+  const calls = []
+  const env = {
+    DB: {
+      prepare: () => ({
+        all: async () => ({ results: [{ key: 'key-grok' }, { key: 'key-astra' }] }),
+        bind: () => ({ run: async () => {} }),
+      }),
+      batch: async () => {},
+    },
+    GATEWAY: 'example-gateway',
+    AI: {
+      run: async (model, query, options) => {
+        assert.equal(options.gateway.id, 'example-gateway')
+        calls.push(model)
+        const response = [
+          'Make the label shorter.',
+          JSON.stringify({
+            summary: 'Label updated',
+            edits: [{ path: 'index.html', before: 'Continue now', after: 'Continue' }],
+          }),
+          JSON.stringify({ ok: true, note: 'Reviewed' }),
+        ][calls.length - 1]
+        return { response, usage: { prompt_tokens: 100, completion_tokens: 25 } }
+      },
+    },
+  }
+  const b = {
+    model: 'workers',
+    mode: 'edit',
+    files: { 'index.html': '<html>Continue now</html>' },
+    task: 'shorten label',
+    focus: 'index.html',
+    history: '',
+  }
+  const result = await team(env, b, async () => {})
+  assert.deepEqual(
+    calls.map((x) => x.split('/')[1]),
+    ['google', 'zai-org', 'google'],
+  )
+  assert.equal(result.updated['index.html'], '<html>Continue</html>')
+  assert.equal(result.approved, true)
 })

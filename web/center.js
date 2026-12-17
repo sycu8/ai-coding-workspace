@@ -33,24 +33,24 @@ export function graph(paths, files) {
   }
   return { edges, externals: [...externals], folders: [...folders] }
 }
-const fmt = (t) => (t ? new Date(t).toLocaleString('vi-VN') : '—')
+const fmt = (t) => (t ? new Date(t).toLocaleString('en-US') : '—')
 const usd = (v) => (v == null ? '—' : '$' + Number(v).toFixed(5))
 export function center(ctx, initial = 'home') {
   const { dialog, popup, api, state: s, escape: esc, apply, openFile, tools, toast } = ctx
   const sections = {
-    home: ['Tổng quan', ''],
-    map: ['Bản đồ mã', 'Tệp và quan hệ phụ thuộc'],
-    prs: ['Pull requests', 'Diff, preview và CI'],
-    test: ['Kiểm thử', 'Tạo unit test và sửa lỗi'],
-    queue: ['Hàng đợi', 'Lập lịch review và theo dõi commit'],
-    inbox: ['Thông báo', 'Sức khỏe, push và Telegram'],
-    cost: ['Chi phí', 'Dự báo, chấm điểm model'],
-    cloud: ['Cloudspace', 'Hạ tầng và thanh toán'],
-    docs: ['Tài liệu', 'PDF, Excel, Figma và giọng nói'],
-    memory: ['Cache và MCP', 'Dùng lại kết quả và kết nối'],
+    home: ['Overview', ''],
+    map: ['Code map', 'Files and dependencies'],
+    prs: ['Pull requests', 'Diff, preview and CI'],
+    test: ['Tests', 'Create tests and fix bugs'],
+    queue: ['Queue', 'Schedule reviews and track commits'],
+    inbox: ['Notifications', 'Health, push and Telegram'],
+    cost: ['Costs', 'Forecasts and model ratings'],
+    cloud: ['Cloudflare', 'Infrastructure and billing'],
+    docs: ['Documents', 'PDF, Excel, Figma and voice'],
+    memory: ['Cache and MCP', 'Reuse answers and connect tools'],
   }
   const need = () => {
-    if (!s.project) throw Error('Chọn repo trong Projects trước.')
+    if (!s.project) throw Error('Select a repository in Projects first.')
   }
   const git = (method, options = {}) =>
     api('github', { repo: s.repo, projectId: s.project, method, ...options })
@@ -99,7 +99,7 @@ export function center(ctx, initial = 'home') {
   async function external(path, key, header, body = {}) {
     const token = key.value.trim()
     key.value = ''
-    if (!token) throw Error('Thiếu token.')
+    if (!token) throw Error('Token required.')
     const r = await fetch('/api/' + path, {
       method: 'POST',
       headers: { 'X-Orange': '1', 'Content-Type': 'application/json', [header]: token },
@@ -107,17 +107,17 @@ export function center(ctx, initial = 'home') {
       body: JSON.stringify(body),
     })
     const d = await r.json()
-    if (!r.ok) throw Error(d.error || 'Không kết nối được.')
+    if (!r.ok) throw Error(d.error || 'Connection failed.')
     return d
   }
   async function show(id) {
     dialog(
-      id === 'home' ? 'Trung tâm điều hành' : sections[id][0],
+      id === 'home' ? 'Control center' : sections[id][0],
       '<div id="hub"><div id="crumb"></div><div id="hubBody"></div><p id="hubError" role="alert"></p></div>',
     )
     const box = popup.querySelector('#hubBody'),
       crumb = popup.querySelector('#crumb')
-    if (id !== 'home') button(crumb, '← Trung tâm', () => show('home'))
+    if (id !== 'home') button(crumb, '← Control center', () => show('home'))
     add(crumb, 'small', s.repo || s.name)
     popup.scrollTop = 0
     if (id === 'home') {
@@ -151,12 +151,12 @@ export function center(ctx, initial = 'home') {
         const g = graph(s.paths, s.files)
         const f = panel(
           box,
-          s.paths.length + ' tệp · ' + Object.keys(s.files).length + ' đã mở',
+          s.paths.length + ' files · ' + Object.keys(s.files).length + ' open',
           g.folders.map((x) => x.join(' × ')).join('   ·   '),
         )
-        add(f, 'p', 'Chỉ phân tích import tĩnh từ nội dung đã tải. Alias và import động có thể thiếu.')
+        add(f, 'p', 'Only static imports from loaded files are analyzed. Dynamic imports and aliases may be missing.')
         if (s.repo)
-          button(f, 'Đọc thêm 8 tệp', async () => {
+          button(f, 'Read 8 more files', async () => {
             const paths = s.paths
               .filter((x) => /\.(ts|js|tsx|jsx|py|mjs)$/.test(x) && !Object.hasOwn(s.files, x))
               .slice(0, 8)
@@ -168,8 +168,8 @@ export function center(ctx, initial = 'home') {
           })
         const graphBox = panel(
           box,
-          'Phụ thuộc nội bộ',
-          g.edges.length ? '' : 'Chưa thấy liên kết giữa các tệp đã mở.',
+          'Internal dependencies',
+          g.edges.length ? '' : 'No links found between open files.',
         )
         for (const [a, b] of g.edges.slice(0, 80)) {
           const row = add(graphBox, 'div', '', 'edge')
@@ -181,12 +181,12 @@ export function center(ctx, initial = 'home') {
         }
         const meta = panel(
           box,
-          'Thư viện và import chưa phân giải',
+          'Packages and unresolved imports',
           g.externals.slice(0, 70).join(' · ') || '—',
         )
-        button(meta, 'Soạn yêu cầu đánh giá', () =>
+        button(meta, 'Draft review request', () =>
           apply(
-            'Phân tích phạm vi ảnh hưởng, vòng phụ thuộc và test cần chạy cho các liên kết này.\n' +
+            'Analyze impact, dependency cycles and tests needed for these files.\n' +
               JSON.stringify(g.edges).slice(0, 3500),
           ),
         )
@@ -196,7 +196,7 @@ export function center(ctx, initial = 'home') {
     if (id === 'prs') {
       need()
       const prs = await git('prs')
-      if (!prs.length) add(box, 'p', 'Không có pull request đang mở.')
+      if (!prs.length) add(box, 'p', 'No open pull requests.')
       for (const pr of prs) {
         const item = panel(
           box,
@@ -204,48 +204,48 @@ export function center(ctx, initial = 'home') {
           (pr.draft ? 'Draft · ' : '') + pr.sha.slice(0, 8),
         )
         const ref = { number: pr.number, sha: pr.sha }
-        button(item, 'Xem thay đổi', async () => {
+        button(item, 'View changes', async () => {
           const data = await git('prInfo', ref)
           box.replaceChildren()
-          button(box, '← Danh sách PR', () => show('prs'))
+          button(box, '← Pull requests', () => show('prs'))
           const intro = panel(
             box,
             data.title,
             data.files.length +
               '/' +
               data.changed +
-              ' tệp · ' +
+              ' files · ' +
               pr.sha.slice(0, 8) +
-              ' · Diff tối đa 5.000 ký tự mỗi tệp',
+              ' · Up to 5,000 diff characters per file',
           )
-          const link = add(intro, 'a', 'Xem PR và log đầy đủ trên GitHub')
+          const link = add(intro, 'a', 'Full PR and logs on GitHub')
           link.href = 'https://github.com/' + s.repo + '/pull/' + pr.number + '/checks'
           link.target = '_blank'
           link.rel = 'noopener noreferrer'
-          if (!data.checks.length) add(box, 'p', 'Chưa có CI hoặc thiếu quyền đọc Checks.')
+          if (!data.checks.length) add(box, 'p', 'No CI results or insufficient Checks permissions.')
           for (const c of data.checks) {
             const check = panel(box, c.name + ' · ' + c.state, c.summary)
-            button(check, 'Log chú thích', async () => {
+            button(check, 'Annotations', async () => {
               const result = await git('annotations', { ...ref, check: c.id })
-              add(check, 'pre', result.map((x) => x.join(' · ')).join('\n') || 'Không có chú thích.')
+              add(check, 'pre', result.map((x) => x.join(' · ')).join('\n') || 'No annotations.')
             })
           }
           for (const f of data.files) {
             const d = add(box, 'details')
             add(d, 'summary', f.name + ' · ' + f.changes)
-            add(d, 'pre', f.patch || 'Xem diff đầy đủ trên GitHub.')
+            add(d, 'pre', f.patch || 'View full diff on GitHub.')
           }
           if (data.same)
-            button(box, 'Build preview tại commit PR', async () => {
+            button(box, 'Build preview at PR commit', async () => {
               const tree = await git('previewTree', ref)
               const paths = tree.paths
-              if (!paths.includes('index.html')) throw Error('Preview cần index.html tại gốc.')
+              if (!paths.includes('index.html')) throw Error('Preview needs index.html at the root.')
               const files = {}
               for (const path of paths.slice(0, 18)) {
                 files[path] = (await git('file', { path, sha: pr.sha })).text
               }
               const r = await api('build', { files, tool: 'vite' })
-              if (!r.html) throw Error(r.stdout || 'Không build được.')
+              if (!r.html) throw Error(r.stdout || 'Build failed.')
               const frame = add(box, 'iframe')
               frame.setAttribute('sandbox', 'allow-scripts')
               frame.title = 'Preview #' + pr.number
@@ -255,14 +255,14 @@ export function center(ctx, initial = 'home') {
           const phrase = 'APPROVE ' + pr.number + ' ' + pr.sha.slice(0, 8)
           const approve = panel(
             box,
-            'Gửi review lên GitHub',
-            'Chỉ duyệt, không merge. GitHub không cho tự duyệt PR của chính mình.',
+            'Submit review on GitHub',
+            'Approval only. No merge. You cannot approve your own PR.',
           )
-          const inp = field(approve, 'Nhập ' + phrase)
-          const submit = button(approve, 'Gửi phê duyệt', async () => {
+          const inp = field(approve, 'Enter ' + phrase)
+          const submit = button(approve, 'Approve PR', async () => {
             await git('approve', { ...ref, confirm: inp.value })
             approve.replaceChildren()
-            add(approve, 'b', 'Đã gửi phê duyệt.')
+            add(approve, 'b', 'Approval sent.')
           })
           submit.disabled = true
           inp.oninput = () =>
@@ -279,34 +279,34 @@ export function center(ctx, initial = 'home') {
       const f = panel(
         box,
         'Auto + Agent',
-        'Khi lệnh test thất bại, Agent có thể sửa một lần và chạy lại. Có thể tăng chi phí API.',
+        'After a failed test the agent can patch once and rerun. API charges may apply.',
       )
-      const repair = field(f, 'Tự sửa tối đa một lần', 'checkbox', s.repair)
-      const cmd = field(f, 'Lệnh test trong sandbox', 'text', s.test || '')
-      button(f, 'Lưu cấu hình cho tab', () => {
+      const repair = field(f, 'Allow one repair attempt', 'checkbox', s.repair)
+      const cmd = field(f, 'Sandbox test command', 'text', s.test || '')
+      button(f, 'Save for this tab', () => {
         s.repair = repair.checked
         s.test = cmd.value.trim().slice(0, 500)
         ctx.save()
-        toast('Đã lưu')
+        toast('Saved')
       })
       const t = panel(
         box,
-        'Unit test · ' + (s.focus || 'Chưa mở tệp'),
-        'Chọn tệp JS, MJS hoặc CJS. Kiểm tra mã trước khi chạy.',
+        'Unit test · ' + (s.focus || 'No file open'),
+        'Choose a JS, MJS or CJS file. Review code before running.',
       )
-      button(t, 'Tạo test bằng AI', async () => {
+      button(t, 'Generate AI test', async () => {
         const r = await api('unit', { repo: s.repo, project: s.project, focus: s.focus, files: s.files })
         const code = field(t, 'orange.test.mjs', 'textarea', r.code)
-        button(t, 'Chạy thử trong sandbox', async () => {
-          if (Object.hasOwn(s.files, 'orange.test.mjs')) throw Error('Tên tệp đã tồn tại.')
+        button(t, 'Run in sandbox', async () => {
+          if (Object.hasOwn(s.files, 'orange.test.mjs')) throw Error('File already exists.')
           const out = await api('terminal', {
             files: { ...s.files, 'orange.test.mjs': code.value },
             cmd: 'node --test orange.test.mjs',
           })
           add(t, 'pre', 'Exit ' + out.exit + '\n' + out.stdout)
         })
-        button(t, 'Thêm vào workspace', () => {
-          if (s.paths.includes('orange.test.mjs')) throw Error('Tên tệp đã tồn tại.')
+        button(t, 'Add to workspace', () => {
+          if (s.paths.includes('orange.test.mjs')) throw Error('File already exists.')
           ctx.load('orange.test.mjs', code.value, true)
           popup.close()
           return openFile('orange.test.mjs')
@@ -317,20 +317,20 @@ export function center(ctx, initial = 'home') {
       need()
       const row = panel(
         box,
-        'Review tự động · ' + s.name,
-        'Đọc tối đa 6 tệp từ nhánh mặc định mới nhất. Lịch được xử lý mỗi 15 phút, có thể phát sinh phí. Không tự sửa hoặc phát hành.',
+        'Scheduled review · ' + s.name,
+        'Read up to six files from the latest default branch. Schedules run on the cron interval and may incur charges.',
       )
       const paths = Object.keys(s.files).slice(0, 6)
-      add(row, 'p', paths.join(' · ') || 'Mở tệp trước khi tạo lịch.')
+      add(row, 'p', paths.join(' · ') || 'Open files before scheduling.')
       const task = field(
         row,
         'Prompt',
         'textarea',
-        'Review các thay đổi, tìm nguy cơ hồi quy và đề xuất test. Nêu rõ tệp và giới hạn dữ liệu.',
+        'Review changes, identify regression risks and suggest tests. Mention affected files.',
       )
       const due = field(
         row,
-        'Thời gian theo thiết bị',
+        'Device time',
         'datetime-local',
         new Date(Date.now() + 300000 - new Date().getTimezoneOffset() * 60000)
           .toISOString()
@@ -338,15 +338,15 @@ export function center(ctx, initial = 'home') {
       )
       const period = add(row, 'select')
       for (const [n, v] of [
-        ['Một lần', 0],
-        ['Hằng ngày', 86400000],
-        ['Hằng tuần', 604800000],
+        ['Once', 0],
+        ['Daily', 86400000],
+        ['Weekly', 604800000],
       ])
         add(period, 'option', n).value = v
-      const watch = field(row, 'Chỉ chạy lại khi SHA đổi', 'checkbox', true)
+      const watch = field(row, 'Only rerun when SHA changes', 'checkbox', true)
       button(
         row,
-        'Tạo lịch',
+        'Schedule',
         async () => {
           await api('plan', {
             project: s.project,
@@ -364,12 +364,12 @@ export function center(ctx, initial = 'home') {
       for (const x of data.plans.filter((p) => p.project === s.project)) {
         const el = panel(box, x.title, fmt(x.due) + ' · ' + x.state + ' · ' + (x.last || ''))
         if (x.job)
-          button(el, 'Kết quả', async () => {
+          button(el, 'Result', async () => {
             const r = await api('job', { id: x.job })
             add(el, 'pre', r.result?.summary || r.result?.error || r.state)
           })
-        button(el, 'Gỡ lịch', async () => {
-          if (confirm('Gỡ lịch này? Tác vụ đã bắt đầu vẫn tiếp tục.')) {
+        button(el, 'Remove schedule', async () => {
+          if (confirm('Remove schedule? In-progress jobs will continue.')) {
             await api('plan', { project: s.project, remove: x.id })
             await show('queue')
           }
@@ -380,18 +380,18 @@ export function center(ctx, initial = 'home') {
       const c = await api('center')
       const pref = panel(
         box,
-        'Thông báo trên thiết bị',
-        'Cài app vào màn hình chính nếu thiết bị yêu cầu. Push chỉ gửi tín hiệu chung, mỗi dịch vụ push lưu một thiết bị gần nhất.',
+        'Device notifications',
+        'Install the app on your home screen if required. Push sends an update signal.',
       )
       async function register(clear) {
         if (!navigator.serviceWorker || !window.PushManager)
-          throw Error('Trình duyệt chưa hỗ trợ Web Push.')
+          throw Error('Web Push unavailable.')
         if (!clear && (await Notification.requestPermission()) !== 'granted')
-          throw Error('Chưa cấp quyền thông báo.')
+          throw Error('Notifications permission missing.')
         await navigator.serviceWorker.register('/sw.js')
         const reg = await Promise.race([
           navigator.serviceWorker.ready,
-          new Promise((_, reject) => setTimeout(() => reject(Error('Không khởi tạo được push.')), 7000)),
+          new Promise((_, reject) => setTimeout(() => reject(Error('Push setup failed.')), 7000)),
         ])
         let sub = await reg.pushManager.getSubscription()
         if (!sub && !clear) {
@@ -405,25 +405,25 @@ export function center(ctx, initial = 'home') {
           await api('push', { endpoint: sub.endpoint, clear })
           if (clear) await sub.unsubscribe()
         }
-        add(pref, 'p', clear ? 'Đã tắt trên thiết bị này.' : 'Đã đăng ký push.')
+        add(pref, 'p', clear ? 'Disabled on this device.' : 'Push enabled.')
       }
-      button(pref, 'Bật push', () => register(false))
-      button(pref, 'Tắt push', () => register(true))
+      button(pref, 'Enable push', () => register(false))
+      button(pref, 'Disable push', () => register(true))
       const tel = panel(
         box,
-        'Telegram · ' + (c.telegram ? 'Đang bật' : 'Đang tắt'),
-        'Nếu bật, bot gửi trạng thái, tên repo hoặc hostname tới chat đã chọn. Không gửi mã nguồn. Token lưu mã hóa.',
+        'Telegram · ' + (c.telegram ? 'Enabled' : 'Disabled'),
+        'The bot sends status, repo names or hostnames to the selected chat.',
       )
       if (c.telegram)
-        button(tel, 'Tắt Telegram', async () => {
+        button(tel, 'Disable Telegram', async () => {
           await api('telegram', { clear: true })
           await show('inbox')
         })
       else {
         const t = field(tel, 'Bot token', 'password'),
           ch = field(tel, 'Chat ID'),
-          phrase = field(tel, 'Nhập BẬT TELEGRAM')
-        button(tel, 'Cho phép gửi thông báo', async () => {
+          phrase = field(tel, 'Type ENABLE TELEGRAM')
+        button(tel, 'Allow notifications', async () => {
           const token = t.value.trim()
           t.value = ''
           await api('telegram', { token, chat: ch.value.trim(), confirm: phrase.value })
@@ -432,10 +432,10 @@ export function center(ctx, initial = 'home') {
       }
       const health = panel(
         box,
-        'Kiểm tra HTTP mỗi 15 phút',
-        'Tối đa 30 app public được phát hành từ workspace này.',
+        'HTTP checks every 15 minutes',
+        'Up to 30 public apps published from this workspace.',
       )
-      if (!c.checks.length) add(health, 'p', 'Chưa có kết quả.')
+      if (!c.checks.length) add(health, 'p', 'No results yet.')
       for (const item of c.checks)
         add(
           health,
@@ -448,7 +448,7 @@ export function center(ctx, initial = 'home') {
             ' ms · ' +
             fmt(item.updated),
         )
-      const inbox = panel(box, 'Sự kiện gần đây', c.alerts.length ? '' : 'Chưa có sự kiện.')
+      const inbox = panel(box, 'Recent events', c.alerts.length ? '' : 'No events yet.')
       for (const item of c.alerts)
         add(inbox, 'p', fmt(item.created) + ' · ' + item.kind + ' · ' + item.note)
     }
@@ -456,24 +456,24 @@ export function center(ctx, initial = 'home') {
       const d = await api('finance')
       const a = panel(
         box,
-        'Chi phí AI tháng này · giờ Việt Nam',
+        'Monthly AI costs · Vietnam time',
         d.stats.priced +
           '/' +
           d.stats.n +
-          ' lượt có giá. Dự báo tuyến tính theo ngày, chưa tính hạ tầng.',
+          ' priced calls. Daily linear projection excludes infrastructure.',
       )
       add(a, 'strong', usd(d.stats.spent) + '  →  ' + usd(d.forecast))
-      button(a, 'Ngân sách từng repo', tools.board)
+      button(a, 'Repository budgets', tools.board)
       for (const m of d.models)
         panel(
           box,
           m.model + ' · ' + usd(m.spent),
-          m.n + ' lượt · ' + m.ms + ' ms · ' + (m.quality ? m.quality + '/5' : 'Chưa có đánh giá'),
+          m.n + ' calls · ' + m.ms + ' ms · ' + (m.quality ? m.quality + '/5' : 'No ratings'),
         )
       add(
         box,
         'p',
-        'Tác vụ nền 24 giờ · Chi phí ước tính, có thể thiếu bước chưa trả usage. Chấm điểm model thực hiện.',
+        'Background jobs · 24 hours · Estimates may omit incomplete steps.',
       )
       for (const item of d.tasks) {
         const row = panel(
@@ -497,15 +497,15 @@ export function center(ctx, initial = 'home') {
     if (id === 'cloud') {
       const a = panel(
         box,
-        'Cloudspace',
-        'Token chỉ đọc được dùng cho lượt này. Mỗi dịch vụ hiển thị tối đa 100 mục, tùy quyền và phân trang API.',
+        'Cloudflare',
+        'Read-only token for this request only. Lists may be truncated.',
       )
-      button(a, 'Workers và Pages', tools.fleet)
+      button(a, 'Workers and Pages', tools.fleet)
       const key = field(a, 'Cloudflare API token', 'password'),
         out = add(box, 'div')
       button(
         a,
-        'Tải tài nguyên và chi phí',
+        'Load resources and costs',
         async () => {
           const data = await external('cloud', key, 'X-Deploy-Token')
           out.replaceChildren()
@@ -524,44 +524,44 @@ export function center(ctx, initial = 'home') {
     if (id === 'docs') {
       const audio = panel(
         box,
-        'Nhập bằng giọng nói',
-        'Trình duyệt có thể gửi âm thanh đến dịch vụ nhận dạng. Kiểm tra nội dung trước khi gửi.',
+        'Voice input',
+        'Your browser may send audio to a speech service. Review the transcript first.',
       )
       const Speech = window.SpeechRecognition || window.webkitSpeechRecognition
       const doc = panel(
         box,
-        'Đọc tài liệu',
-        'Gửi PDF, DOCX, XLSX hoặc CSV tối đa 8 MB cho Worker để trích văn bản. Chỉ đưa phần đã chọn vào prompt.',
+        'Read a document',
+        'Send a PDF, DOCX, XLSX or CSV up to 8 MB to the Worker for text extraction.',
       )
-      const file = field(doc, 'Chọn tệp', 'file')
+      const file = field(doc, 'Select file', 'file')
       file.accept = '.pdf,.docx,.xlsx,.csv'
       const design = panel(
         box,
         'Figma',
-        'Lấy cấu trúc, kích thước, màu và font. Tối đa 100 node, sâu 3 cấp.',
+        'Read structure, dimensions, colors and fonts. Up to 100 nodes and three levels.',
       )
-      const url = field(design, 'Link file hoặc frame'),
+      const url = field(design, 'File or frame link'),
         key = field(design, 'Figma token', 'password')
-      const text = field(box, 'Nội dung có thể sửa', 'textarea')
+      const text = field(box, 'Editable text', 'textarea')
       const set = (textValue) => {
         text.value = textValue
         text.focus()
       }
       if (Speech)
-        button(audio, 'Bắt đầu đọc', () => {
+        button(audio, 'Start dictation', () => {
           const rec = new Speech()
-          rec.lang = 'vi-VN'
+          rec.lang = 'en-US'
           rec.onresult = (e) => {
             if (text.isConnected && popup.open) set(text.value + ' ' + e.results[0][0].transcript)
           }
-          rec.onerror = () => add(audio, 'p', 'Không nhận được giọng nói.')
+          rec.onerror = () => add(audio, 'p', 'No speech detected.')
           rec.start()
           popup.addEventListener('close', () => rec.abort(), { once: true })
         })
-      else add(audio, 'p', 'Trình duyệt chưa hỗ trợ. Dùng nút đọc chính tả trên bàn phím.')
-      button(doc, 'Trích văn bản', async () => {
+      else add(audio, 'p', 'Unavailable. Try keyboard dictation.')
+      button(doc, 'Extract text', async () => {
         const f = file.files[0]
-        if (!f || f.size > 8000000) throw Error('Chọn tệp tối đa 8 MB.')
+        if (!f || f.size > 8000000) throw Error('Choose a file up to 8 MB.')
         const r = await fetch('/api/document', {
           method: 'POST',
           headers: { 'X-Orange': '1', 'X-Document': f.name.split('.').pop().toLowerCase() },
@@ -571,14 +571,14 @@ export function center(ctx, initial = 'home') {
         const d = await r.json()
         if (!r.ok) throw Error(d.error)
         set(d.text)
-        if (d.truncated) add(doc, 'p', 'Đã giới hạn 16.000 ký tự.')
+        if (d.truncated) add(doc, 'p', 'Limited to 16,000 characters.')
       })
-      button(design, 'Đọc thiết kế', async () =>
+      button(design, 'Read design', async () =>
         set((await external('figma', key, 'X-Figma-Token', { url: url.value })).text),
       )
       button(
         box,
-        'Thêm vào prompt',
+        'Add to prompt',
         () => apply(text.value.slice(text.selectionStart, text.selectionEnd) || text.value),
         'primary',
       )
@@ -586,16 +586,16 @@ export function center(ctx, initial = 'home') {
     if (id === 'memory') {
       const cache = panel(
         box,
-        'Cache theo project',
-        'Trong Hỏi + Auto, khi bật, câu hỏi đầu tiên của chat mới được lưu 1 giờ theo repo, commit, tệp, tiêu điểm và ghi chú. Chỉ dùng lại tự động khi khớp chính xác. Tìm câu tương tự dùng embedding, có thể phát sinh phí.',
+        'Project cache',
+        'In Ask + Auto or Workers AI, cache the first question and answer of a new chat for reuse in the same context.',
       )
-      const opt = field(cache, 'Bật cache cho tab', 'checkbox', s.cache)
+      const opt = field(cache, 'Enable cache for this tab', 'checkbox', s.cache)
       opt.onchange = () => {
         s.cache = opt.checked
         ctx.save()
       }
-      const task = field(cache, 'Câu hỏi', 'textarea', document.querySelector('#task').value)
-      button(cache, 'Tìm câu trả lời tương tự', async () => {
+      const task = field(cache, 'Question', 'textarea', document.querySelector('#task').value)
+      button(cache, 'Find similar answers', async () => {
         need()
         const rows = await api('similar', {
           task: task.value.trim(),
@@ -605,17 +605,17 @@ export function center(ctx, initial = 'home') {
           repo: s.repo,
           sha: s.sha,
         })
-        if (!rows.length) add(cache, 'p', 'Không có kết quả cùng ngữ cảnh.')
+        if (!rows.length) add(cache, 'p', 'No matches in this context.')
         for (const r of rows) {
-          const x = panel(cache, r.task, 'Độ tương đồng ' + Math.round(r.score * 100) + '%')
+          const x = panel(cache, r.task, 'Similarity ' + Math.round(r.score * 100) + '%')
           add(x, 'pre', r.answer)
-          button(x, 'Dùng làm tham khảo', () => apply(r.answer))
+          button(x, 'Use as reference', () => apply(r.answer))
         }
       })
       const m = panel(
         box,
-        'MCP · Chỉ đọc',
-        'Kết nối qua Cloudflare Access với định danh chủ workspace. Hỗ trợ POST JSON-RPC, initialize, tools/list và tools/call. Không có quyền ghi.',
+        'Read-only MCP',
+        'Connect through Cloudflare Access as the workspace owner. Supports POST',
       )
       add(m, 'pre', location.origin + '/mcp\nprojects · project_summary')
     }

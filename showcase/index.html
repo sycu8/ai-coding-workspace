@@ -1,12 +1,12 @@
 <!doctype html>
-<html lang="vi">
+<html lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <title>Orange Code — AI coding workspace trên Cloudflare Workers</title>
+    <title>Orange Code — AI coding workspace on Cloudflare Workers</title>
     <meta
       name="description"
-      content="Thử chỉnh code, xem diff và preview ngay trên trình duyệt. Tự triển khai Orange Code với GitHub, OpenAI, Grok và Workers AI."
+      content="Open-source AI coding workspace for GitHub projects. Compare Workers AI costs, preview changes and self-host behind Cloudflare Access."
     />
     <link rel="icon" href="/icon.svg" />
     <meta name="theme-color" content="#faf9f5" />
@@ -271,75 +271,225 @@
           width: 100%;
         }
       }
+
+      .support {
+        display: flex;
+        gap: 16px;
+        flex-wrap: wrap;
+        justify-content: center;
+        margin: 22px auto 42px;
+        align-items: center;
+      }
+      .support a {
+        font-size: 15px;
+        font-weight: 600;
+        display: inline-flex;
+        gap: 8px;
+        align-items: center;
+        padding: 10px 16px;
+        border: 1px solid #d7d9cf;
+        border-radius: 24px;
+        background: white;
+      }
+      .support svg {
+        width: 18px;
+        height: 18px;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 1.8;
+      }
+      .support a.coffee {
+        background: #ffdf65;
+        border-color: #f5cd39;
+      }
+      .support a:hover {
+        border-color: #172821;
+      }
+      .cost {
+        padding: 32px 0;
+        border-top: 1px solid #c8cec6;
+      }
+      .cost label {
+        display: flex;
+        flex-direction: column;
+        font-size: 14px;
+        font-weight: bold;
+        gap: 4px;
+      }
+      .cost form {
+        display: flex;
+        gap: 14px;
+        flex-wrap: wrap;
+        margin-bottom: 20px;
+      }
+      .cost input {
+        font: inherit;
+        background: white;
+        border: 1px solid #c8cec6;
+        border-radius: 9px;
+        padding: 10px;
+        width: 130px;
+      }
+      table {
+        border-collapse: collapse;
+        width: 100%;
+        text-align: left;
+        font-variant-numeric: tabular-nums;
+      }
+      th,
+      td {
+        padding: 13px 6px;
+        border-bottom: 1px solid #dedfd7;
+      }
+      th:last-child,
+      td:last-child {
+        text-align: right;
+        color: #126044;
+        font-weight: bold;
+      }
+      .cost p {
+        margin-top: 12px;
+        font-size: 14px;
+      }
+      .cost p a {
+        text-decoration: underline;
+      }
+      .features {
+        padding-bottom: 24px;
+      }
+      .cause {
+        text-align: center;
+        margin-top: 44px;
+      }
+      .cause a {
+        color: #983709;
+        font-weight: bold;
+      }
+      @media (max-width: 700px) {
+        .support {
+          gap: 8px;
+        }
+        .support a {
+          font-size: 13px;
+          padding: 9px 10px;
+        }
+        table {
+          font-size: 12px;
+        }
+        td,
+        th {
+          padding: 12px 2px;
+        }
+        .cost input {
+          width: 112px;
+        }
+        .hero h1 {
+          font-size: clamp(33px, 9.8vw, 62px);
+        }
+        .caption {
+          gap: 10px;
+        }
+        .caption a {
+          white-space: nowrap;
+        }
+        footer {
+          height: auto;
+          padding: 30px 0;
+        }
+      }
     </style>
   </head>
   <body>
     <nav>
       <a href="/" class="brand"><img src="/icon.svg" alt="" />Orange Code</a
-      ><a class="doc" href="#features">Tính năng</a
-      ><a href="https://github.com/sycu8/ai-coding-workspace">GitHub →</a
-      ><a class="btn" href="/demo">Dùng thử</a>
+      ><a class="doc" href="#cost">AI costs</a
+      ><a href="https://github.com/sycu8/ai-coding-workspace">GitHub</a
+      ><a class="btn" href="/demo">Try demo</a>
     </nav>
     <main>
       <section class="hero">
-        <a class="tag" href="https://github.com/sycu8/ai-coding-workspace/releases"
-          >v1.0.0 · MIT · CLOUDFLARE WORKERS</a
-        >
-        <h1>Viết code cùng AI.<br /><em>Xem ngay thay đổi.</em></h1>
+        <a class="tag" href="https://orangecloud.vn">A NONPROFIT PROJECT BY ORANGE CLOUD</a>
+        <h1>Code with AI.<br /><em>Review every change.</em></h1>
         <p>
-          Mở repo GitHub, giao việc cho AI và xem bản sửa ngay trong trình duyệt. Bạn quyết định khi nào
-          merge và deploy.
+          Open a GitHub repo, ask for a change and preview the result in your browser. You decide when to
+          merge and deploy.
         </p>
         <div class="actions">
-          <a class="btn" href="/demo">Mở bản demo <span>→</span></a
-          ><a class="btn secondary" href="#deploy">Tự triển khai ↓</a>
+          <a class="btn" href="/demo">Open demo →</a
+          ><a class="btn secondary" href="#deploy">Self-host ↓</a>
         </div>
       </section>
       <div class="wrap">
         <div class="stage">
-          <a class="shot" href="/demo" aria-label="Mở dự án mẫu Mộc"
-            ><iframe
-              src="/demo?preview"
-              title="Giao diện Orange Code với dự án Mộc"
-              inert
-              tabindex="-1"
-            ></iframe
+          <a class="shot" href="/demo" aria-label="Open Grove sample project"
+            ><iframe src="/demo?preview" title="Orange Code workspace" inert tabindex="-1"></iframe
           ></a>
         </div>
         <div class="caption">
-          <span>Mộc · Dự án mẫu, không cần API key</span><a href="/demo">Thử chỉnh sửa →</a>
+          <span>Grove · Local demo, no API key</span><a href="/demo">Try an edit →</a>
         </div>
         <section class="features" id="features">
           <article>
             <small>01 / GITHUB</small>
-            <h2>Mỗi repo một project</h2>
+            <h2>One repo, one project</h2>
             <p>
-              Mở tệp và xem quan hệ phụ thuộc. Agent dùng ngữ cảnh của project bạn đang chọn để đề xuất
-              thay đổi.
+              Connect GitHub, explore dependencies and keep decisions and file context scoped to the
+              current project.
             </p>
           </article>
           <article>
-            <small>02 / AI GATEWAY</small>
-            <h2>Chọn model theo việc</h2>
+            <small>02 / WORKERS AI</small>
+            <h2>Choose by task</h2>
             <p>
-              So sánh tốc độ và chi phí ước tính của OpenAI, Grok và Workers AI. Chuyển nhà cung cấp khi
-              hết hạn mức trước lúc trả lời.
+              Route code edits, plans and conversations separately. Extract text from screenshots or
+              transcribe a voice note in AI Studio.
             </p>
           </article>
           <article>
             <small>03 / REVIEW</small>
-            <h2>Kiểm tra trước khi merge</h2>
+            <h2>Check before merging</h2>
             <p>
-              Đọc diff, chạy test trong sandbox và xem giao diện trên màn hình nhỏ. Bạn duyệt từng lần
-              phát hành.
+              Inspect the diff, run sandboxed tests and preview the mobile layout. Keep control of the
+              final release.
             </p>
           </article>
         </section>
-        <section id="deploy" class="deploy">
-          <h2>Workspace trên tài khoản của bạn</h2>
+        <section class="cost" id="cost">
+          <small>WORKERS AI / COST ESTIMATOR</small>
+          <h2>What would a request cost?</h2>
+          <form onsubmit="return false">
+            <label
+              >Input tokens<input id="input" min="0" max="10000000" type="number" value="10000"
+            /></label>
+            <label
+              >Output tokens<input id="output" min="0" max="10000000" type="number" value="2000"
+            /></label>
+            <label
+              >Audio minutes<input id="minutes" min="0" max="120" step="0.1" type="number" value="1"
+            /></label>
+          </form>
+          <table>
+            <thead>
+              <tr>
+                <th>Task</th>
+                <th>Model</th>
+                <th>In / out per 1M</th>
+                <th>Estimate</th>
+              </tr>
+            </thead>
+            <tbody id="costs" aria-live="polite"></tbody>
+          </table>
           <p>
-            Nút Deploy tạo bản demo. Để kết nối AI, repo riêng và terminal, hãy cấu hình backend và
-            Cloudflare Access theo hướng dẫn.
+            USD per call at list prices, before allowances. OCR includes image tokens. Agent runs may use
+            multiple calls.
+            <a href="https://developers.cloudflare.com/workers-ai/platform/pricing/">Pricing details</a>
+          </p>
+        </section>
+        <section id="deploy" class="deploy">
+          <h2>Run it in your Cloudflare account</h2>
+          <p>
+            Deploy a local sample first. Connect your private workspace to Cloudflare Access and AI
+            Gateway with the setup guide.
           </p>
           <div class="actions">
             <a
@@ -347,18 +497,64 @@
               href="https://deploy.workers.cloudflare.com/?url=https://github.com/sycu8/ai-coding-workspace"
               >Deploy →</a
             ><a class="btn" href="https://github.com/sycu8/ai-coding-workspace/blob/main/SELF_HOSTING.md"
-              >Hướng dẫn →</a
+              >Setup guide →</a
+            >
+          </div>
+        </section>
+        <section class="cause">
+          <h2>Support Orange Code</h2>
+          <p>
+            Orange Code is a nonprofit project by <a href="https://orangecloud.vn">OrangeCloud.vn</a>.
+            Star the repository or help cover development and infrastructure costs.
+          </p>
+          <div class="support">
+            <a href="https://github.com/sycu8/ai-coding-workspace"
+              ><svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M12 2l3 6 7 1-5 5 1 7-6-3-6 3 1-7-5-5 7-1Z" /></svg
+              >Star on GitHub</a
+            ><a class="coffee" href="https://buymeacoffee.com/sycule"
+              ><svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M3 8h14v6a7 7 0 0 1-14 0Z M17 9h2a3 3 0 0 1 0 6h-2 M6 2v3m4-3v3m4-3v3" /></svg
+              >Buy Me a Coffee</a
             >
           </div>
         </section>
       </div>
     </main>
     <footer>
-      <span>© 2026 Cuong Le Sy</span
+      <span>© 2026 Cuong Le Sy</span><a href="https://orangecloud.vn">OrangeCloud.vn</a
       ><a href="https://github.com/sycu8/ai-coding-workspace/blob/main/LICENSE">MIT License</a
-      ><a href="https://github.com/sycu8/ai-coding-workspace/blob/main/README.en.md">English docs →</a>
+      ><a href="https://github.com/sycu8/ai-coding-workspace/releases">Releases →</a>
     </footer>
     <script>
+      const rates = [
+        ['Coding', 'GLM 4.7 Flash', 0.0605, 0.4],
+        ['Planning', 'Gemma 4', 0.1, 0.3],
+        ['Chat', 'Granite Micro', 0.017, 0.112],
+        ['OCR', 'Gemma 4', 0.1, 0.3],
+        ['Speech', 'Whisper Turbo', 0, 0],
+      ]
+      function calculate() {
+        const [i, o, m] = Array.from(document.querySelectorAll('input'), (el) =>
+          Math.max(0, Math.min(Number(el.max), el.valueAsNumber || 0)),
+        )
+        document.querySelector('#costs').innerHTML = rates
+          .map(
+            ([task, name, a, b]) =>
+              '<tr><td>' +
+              task +
+              '</td><td>' +
+              name +
+              '</td><td>' +
+              (a ? '$' + a + ' / $' + b : '$0.000513/min') +
+              '</td><td>$' +
+              (a ? (a * i + b * o) / 1e6 : m * 0.000513).toFixed(6) +
+              '</td></tr>',
+          )
+          .join('')
+      }
+      document.querySelector('form').oninput = calculate
+      calculate()
       const frame = document.querySelector('iframe')
       new ResizeObserver(
         ([e]) => (frame.style.transform = 'scale(' + e.contentRect.width / 1440 + ')'),

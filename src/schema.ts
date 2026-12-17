@@ -1,7 +1,7 @@
 export type Tables = Record<string, Record<string, string>>
 export function validate(input: any): Tables {
   const bad = () => {
-    throw Error('Schema không hợp lệ. Dùng tên chữ thường và kiểu text, integer, real.')
+    throw Error('Invalid schema. Use lowercase names and text, integer or real.')
   }
   function pairs(o: any, max: number) {
     if (!o || typeof o !== 'object' || Array.isArray(o) || Object.keys(o).length > max) bad()

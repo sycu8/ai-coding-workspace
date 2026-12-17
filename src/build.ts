@@ -1,3 +1,4 @@
+import { owner, ownsRepo } from './identity'
 import { validate, ddl } from './schema'
 import { kits } from './kits'
 export const viteCmd = `import {build} from 'vite'
@@ -17,17 +18,17 @@ export async function install(c: Container, python: boolean) {
     await Promise.all(
       entries.slice(i, i + 3).map(async ([name, [url, sri]]) => {
         const r = await fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(20000) })
-        if (!r.ok) throw Error('Không tải được ' + name)
+        if (!r.ok) throw Error('Cannot download ' + name)
         const data = await r.arrayBuffer()
         const hash = await crypto.subtle.digest('SHA-512', data)
         if ('sha512-' + btoa(String.fromCharCode(...new Uint8Array(hash))) !== sri)
-          throw Error('Sai chữ ký gói ' + name)
+          throw Error('Invalid package signature ' + name)
         const dest = '/tmp/node_modules/' + name
         const proc = await c.exec(
           ['/bin/sh', '-c', 'mkdir -p ' + dest + ' && tar -xzf - --strip-components=1 -C ' + dest],
           { stdin: new Response(data).body! },
         )
-        if ((await proc.output()).exitCode !== 0) throw Error('Không cài được ' + name)
+        if ((await proc.output()).exitCode !== 0) throw Error('Installation failed ' + name)
       }),
     )
 }
@@ -36,11 +37,11 @@ export function siteModule(html: string) {
     typeof html !== 'string' ||
     !html.trim() ||
     html.length > 1000000 ||
-    /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----|(?:ghp_|github_pat_|sk-|xai-)[a-zA-Z0-9_-]{24,}/.test(
+    /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----|(?:gh[po]_|github_pat_|sk-|xai-)[a-zA-Z0-9_-]{24,}/.test(
       html,
     )
   )
-    throw Error('Kiểm tra lại kích thước hoặc khóa bí mật trong bản build.')
+    throw Error('Check build size and secrets.')
   return 'const SITE_HTML=' + JSON.stringify(html) + ';\n' + SITE_CODE
 }
 declare const SITE_CODE: string
@@ -58,9 +59,9 @@ export async function publish(
     ) ||
     slug.startsWith('xn--')
   )
-    throw Error('Tên app không hợp lệ hoặc đã dành riêng.')
-  const host = slug + '.orangecloud.vn'
-  if (!token || token.length > 512) throw Error('Thiếu token.')
+    throw Error('Invalid or reserved app name.')
+  const host = slug + '.' + owner.domain
+  if (!token || token.length > 512) throw Error('Token required.')
   const visibility = b.visibility === 'public' ? 'public' : 'private'
   const accessHost = host + (visibility === 'public' ? '/api' : '')
   const name = 'oc-' + slug + '-' + crypto.randomUUID().slice(0, 8)
@@ -92,7 +93,7 @@ export async function publish(
           ' ' +
           path.split('?')[0] +
           ' · ' +
-          (v?.errors?.[0]?.code ?? 'Kiểm tra quyền'),
+          (v?.errors?.[0]?.code ?? 'Check permissions'),
       )
     return paged ? v : v.result
   }
@@ -106,7 +107,7 @@ export async function publish(
       versions[0].percentage !== 100 ||
       !/^[0-9a-f-]{32,36}$/i.test(versions[0].version_id)
     )
-      throw Error('Không xác định được phiên bản đang chạy.')
+      throw Error('Cannot identify the running version.')
     return versions[0].version_id as string
   }
   async function save(info: any) {
@@ -130,7 +131,7 @@ export async function publish(
     const previous = await env.DB.prepare('SELECT value FROM settings WHERE key=?')
       .bind(registry)
       .first<string>('value')
-    if (!previous) throw Error('Ứng dụng chưa đăng ký.')
+    if (!previous) throw Error('Unregistered app.')
     const info = JSON.parse(previous)
     const worker = info.name
     if (
@@ -141,22 +142,21 @@ export async function publish(
       b.confirm !== b.operation.toUpperCase() + ' ' + host ||
       b.visibility !== info.visibility
     )
-      throw Error('Hãy xác nhận lại đúng phiên bản, tên miền và quyền truy cập.')
+      throw Error('Confirm the version, domain and access level.')
     const rollback = b.operation === 'rollback'
-    if (rollback && (!b.target || b.target !== info.previous))
-      throw Error('Không có phiên bản trước hợp lệ.')
-    if (info.locked) throw Error('Đang phát hành.')
+    if (rollback && (!b.target || b.target !== info.previous)) throw Error('No valid previous version.')
+    if (info.locked) throw Error('Deployment in progress.')
     const locked = await env.DB.prepare('UPDATE settings SET value=? WHERE key=? AND value=?')
       .bind(JSON.stringify({ ...info, locked: Date.now() }), registry, previous)
       .run()
-    if (!locked.meta.changes || info.locked) throw Error('Đang phát hành hoặc phiên bản đã đổi.')
+    if (!locked.meta.changes || info.locked) throw Error('Deployment in progress or version changed.')
     try {
       const domains = await call('/workers/domains?hostname=' + host)
       if (
         !domains.some((d: any) => d.hostname === host && d.service === worker && d.enabled !== false) ||
         (await active(worker)) !== info.version
       )
-        throw Error('Cloudflare đã thay đổi. Dừng để tránh ghi đè.')
+        throw Error('Cloudflare state changed. Stopping to avoid overwriting changes.')
       if (rollback)
         await call(script(worker) + '/deployments', 'POST', {
           strategy: 'percentage',
@@ -165,7 +165,7 @@ export async function publish(
       else await call(script(worker), 'PUT', bundle(siteModule(b.html), info.bindings, false))
       const version = await active(worker)
       if (version === info.version || (rollback && version !== info.previous))
-        throw Error('Chưa xác nhận phiên bản mới. Kiểm tra Cloudflare.')
+        throw Error('New version unverified. Check Cloudflare.')
       await save({ ...info, previous: info.version, version, updated: Date.now() })
       return { name: worker, url: 'https://' + host, version }
     } catch (err) {
@@ -174,17 +174,17 @@ export async function publish(
     }
   }
   if (b.confirm !== (visibility === 'public' ? 'PUBLIC ' : 'DEPLOY ') + host)
-    throw Error('Thiếu xác nhận hoặc token.')
+    throw Error('Missing confirmation or token.')
   const resources: string[] = b.resources
   if (
     !Array.isArray(resources) ||
     resources.length > 4 ||
     !resources.every((k) => ['db', 'kv', 'files', 'state'].includes(k))
   )
-    throw Error('Tài nguyên không hợp lệ.')
+    throw Error('Invalid resource.')
   const code = siteModule(b.html)
   const tables = validate(b.tables ?? {})
-  if (Object.keys(tables).length && !resources.includes('db')) throw Error('Backend yêu cầu bật D1.')
+  if (Object.keys(tables).length && !resources.includes('db')) throw Error('D1 required for backend.')
   async function available() {
     const dns = await call('/zones/' + zone + '/dns_records?name=' + host)
     const domains = await call('/workers/domains?hostname=' + host)
@@ -194,7 +194,7 @@ export async function publish(
       dns.length ||
       domains.some((d: any) => d.hostname === host)
     )
-      throw Error('Tên miền đã được sử dụng.')
+      throw Error('Domain already in use.')
   }
   try {
     await available()
@@ -209,7 +209,7 @@ export async function publish(
           ].some((x) => typeof x === 'string' && x.split('/')[0] === host),
         )
       )
-        throw Error('Đã có Access cho tên miền này.')
+        throw Error('Access already configured.')
       if (page >= (v.result_info?.total_pages ?? 1)) break
     }
     const app = await call('/access/apps', 'POST', {
@@ -223,7 +223,7 @@ export async function publish(
       ],
     })
     created.push('Access')
-    if (!app.id || !app.aud || app.domain !== accessHost) throw Error('Access chưa sẵn sàng.')
+    if (!app.id || !app.aud || app.domain !== accessHost) throw Error('Access is not ready.')
     const policies = await call('/access/apps/' + app.id + '/policies')
     if (
       policies.length !== 1 ||
@@ -231,7 +231,7 @@ export async function publish(
       policies[0].include?.length !== 1 ||
       policies[0].include[0].email?.email !== env.OWNER
     )
-      throw Error('Chưa xác nhận được chính sách Access.')
+      throw Error('Access policy not verified.')
     const bindings: any[] = Object.entries({
       HOST: host,
       VISIBILITY: visibility,
@@ -243,7 +243,7 @@ export async function publish(
     if (resources.includes('db')) {
       const db = await call('/d1/database', 'POST', { name, primary_location_hint: 'apac' })
       created.push('D1')
-      if (!db.uuid) throw Error('D1 chưa sẵn sàng.')
+      if (!db.uuid) throw Error('D1 is not ready.')
       await call('/d1/database/' + db.uuid + '/query', 'POST', {
         sql: 'CREATE TABLE records(k TEXT PRIMARY KEY,v TEXT NOT NULL);' + ddl(tables),
       })
@@ -252,13 +252,13 @@ export async function publish(
     if (resources.includes('kv')) {
       const kv = await call('/storage/kv/namespaces', 'POST', { title: name })
       created.push('KV')
-      if (!kv.id) throw Error('KV chưa sẵn sàng.')
+      if (!kv.id) throw Error('KV is not ready.')
       bindings.push({ name: 'KV', type: 'kv_namespace', namespace_id: kv.id })
     }
     if (resources.includes('files')) {
       const bucket = await call('/r2/buckets', 'POST', { name, locationHint: 'apac' })
       created.push('R2')
-      if (bucket.name !== name) throw Error('R2 chưa sẵn sàng.')
+      if (bucket.name !== name) throw Error('R2 is not ready.')
       bindings.push({ name: 'FILES', type: 'r2_bucket', bucket_name: name })
     }
     const state = resources.includes('state')
@@ -269,7 +269,8 @@ export async function publish(
       enabled: false,
       previews_enabled: false,
     })
-    if (sub.enabled !== false || sub.previews_enabled !== false) throw Error('Chưa tắt workers.dev.')
+    if (sub.enabled !== false || sub.previews_enabled !== false)
+      throw Error('Disable workers.dev first.')
     await available()
     const domain = await call('/workers/domains', 'PUT', {
       hostname: host,
@@ -278,16 +279,16 @@ export async function publish(
       environment: 'production',
     })
     if (domain.hostname !== host || domain.service !== name || domain.enabled === false)
-      throw Error('Chưa xác minh được tên miền.')
+      throw Error('Domain not verified.')
     const version = await active(name)
     await save({ name, host, version, visibility, resources, bindings, tables, updated: Date.now() })
     return { url: 'https://' + host, name, resources, version }
   } catch (err) {
-    const msg = err instanceof Error ? err.message : 'Lỗi kết nối'
+    const msg = err instanceof Error ? err.message : 'Connection failed'
     throw Error(
       name +
         ' · ' +
-        (created.length ? 'Đã tạo ' + created.join(', ') + '. Kiểm tra trước khi thử lại. ' : '') +
+        (created.length ? 'Created ' + created.join(', ') + '. Check before retrying. ' : '') +
         msg,
     )
   }

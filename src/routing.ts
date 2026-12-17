@@ -19,7 +19,7 @@ export async function retry<T>(order: string[], call: (m: string) => Promise<T>)
       if (!quota(err)) throw err
     }
   }
-  throw Error('Đã hết quota ở các model khả dụng.')
+  throw Error('Quota exhausted for all available models.')
 }
 // Hold only the SSE preamble. Once text starts, never replay a request.
 export async function preflight(stream: ReadableStream<Uint8Array>) {

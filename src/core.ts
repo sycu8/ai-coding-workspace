@@ -1,5 +1,8 @@
+import { rates } from './economy.ts'
 export type Files = Record<string, string>
 export const models = {
+  glm: '@cf/zai-org/glm-4.7-flash',
+  granite: '@cf/ibm-granite/granite-4.0-h-micro',
   clef: '@cf/cloudflare/clef-2',
   gemma: '@cf/google/gemma-4-26b-a4b-it',
   astra: 'gpt-6.3-astra',
@@ -22,7 +25,7 @@ export function valid(path: string) {
 }
 export function clean(files: Files) {
   if (!files || Array.isArray(files) || typeof files !== 'object' || Object.keys(files).length > 100)
-    throw Error('Tối đa 100 tệp mỗi phiên.')
+    throw Error('Maximum 100 files per session.')
   for (const [p, c] of Object.entries(files))
     if (
       !valid(p) ||
@@ -31,8 +34,8 @@ export function clean(files: Files) {
       c.length > 55000 ||
       c.includes('\0')
     )
-      throw Error('Tệp không hợp lệ hoặc quá lớn.')
-  if (JSON.stringify(files).length > 320000) throw Error('Hãy chọn ít tệp hơn cho phiên này.')
+      throw Error('Invalid or oversized file.')
+  if (JSON.stringify(files).length > 320000) throw Error('Choose fewer files.')
   return files
 }
 export function context(files: Files, focus: string, task: string, limit = 9500) {
@@ -58,7 +61,7 @@ export function context(files: Files, focus: string, task: string, limit = 9500)
   return chosen
 }
 export function apply(files: Files, edits: { path: string; before: string; after: string }[]) {
-  if (!Array.isArray(edits) || edits.length > 12) throw Error('Danh sách thay đổi không hợp lệ.')
+  if (!Array.isArray(edits) || edits.length > 12) throw Error('Invalid edits.')
   const next = { ...files }
   for (const e of edits) {
     if (
@@ -69,7 +72,7 @@ export function apply(files: Files, edits: { path: string; before: string; after
       !e.before ||
       next[e.path].split(e.before).length !== 2
     )
-      throw Error('Không tìm thấy đoạn mã duy nhất để sửa. Hãy thu hẹp yêu cầu.')
+      throw Error('Could not match a unique snippet. Narrow the change.')
     next[e.path] = next[e.path].replace(e.before, () => e.after)
   }
   return clean(next)
@@ -84,7 +87,14 @@ export function price(model: string, usage: any) {
   )
     return Number(usage.cost_in_usd_ticks) / 1e10
   if (!Number.isFinite(input + output)) return null
-  let [a, b] = ({ clef: [0.24, 0], gemma: [0.1, 0.3], grok: [2, 6], astra: [8, 40] } as any)[model]
+  let [a, b] = (
+    {
+      clef: [0.24, 0],
+      ...rates,
+      grok: [2, 6],
+      astra: [8, 40],
+    } as any
+  )[model]
   const cached = Math.min(
     input,
     Number(

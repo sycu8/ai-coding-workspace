@@ -42,7 +42,7 @@ export async function mcp(db: D1Database, b: any) {
 }
 export async function figma(key: string, input: string) {
   const m = /^https:\/\/(?:www\.)?figma\.com\/(?:file|design)\/([\w-]{5,128})(?:[/?#]|$)/.exec(input)
-  if (!m || !key || key.length > 300) throw Error('Cần link file Figma và token đọc file.')
+  if (!m || !key || key.length > 300) throw Error('Figma file URL and read token required.')
   const node = new URL(input).searchParams.get('node-id')?.replace('-', ':')
   const url =
     'https://api.figma.com/v1/files/' +
@@ -55,7 +55,7 @@ export async function figma(key: string, input: string) {
     signal: AbortSignal.timeout(12000),
   })
   if (!r.ok || Number(r.headers.get('content-length')) > 8000000)
-    throw Error('File quá lớn hoặc thiếu quyền Figma.')
+    throw Error('File too large or missing Figma access.')
   const data: any = await r.json(),
     out: string[] = []
   function walk(n: any, level = 0) {
@@ -94,7 +94,7 @@ export async function figma(key: string, input: string) {
   return out.join('\n').slice(0, 12000)
 }
 export async function cloud(account: string, token: string) {
-  if (!token || token.length > 512) throw Error('Cần Cloudflare API token chỉ đọc.')
+  if (!token || token.length > 512) throw Error('Read-only Cloudflare token required.')
   const paths: Record<string, string> = {
     D1: 'd1/database',
     R2: 'r2/buckets',
@@ -102,8 +102,8 @@ export async function cloud(account: string, token: string) {
     'Durable Objects': 'workers/durable_objects/namespaces',
     'AI Gateway': 'ai-gateway/gateways',
     Vectorize: 'vectorize/v2/indexes',
-    'Thanh toán': 'billing/history',
-    'Sử dụng': 'billing/usage',
+    'Billing': 'billing/history',
+    'Usage': 'billing/usage',
   }
   return Promise.all(
     Object.entries(paths).map(async ([name, path]) => {
@@ -116,14 +116,14 @@ export async function cloud(account: string, token: string) {
         const d: any = await r.json()
         if (!r.ok || !d.success) return { name, error: 'HTTP ' + r.status }
         const rows = d.result?.buckets || d.result
-        if (!Array.isArray(rows)) return { name, error: 'Chưa có dữ liệu' }
+        if (!Array.isArray(rows)) return { name, error: 'No data' }
         return {
           name,
           total: d.result_info?.total_count ?? rows.length,
           items: rows.slice(0, 100).map((x: any) =>
-            name === 'Thanh toán'
+            name === 'Billing'
               ? [x.occurred_at, x.action, x.amount, x.currency].filter((v) => v != null).join(' · ')
-              : name === 'Sử dụng'
+              : name === 'Usage'
                 ? Object.entries(x)
                     .filter(([k, v]) => typeof v === 'number' && Number(v) > 0)
                     .map(([k, v]) => k + ' ' + v)
@@ -132,12 +132,12 @@ export async function cloud(account: string, token: string) {
           ),
         }
       } catch {
-        return { name, error: 'Không kết nối được' }
+        return { name, error: 'Connection failed' }
       }
     }),
   )
 }
 export async function safeText(text: string) {
-  if (secretPattern.test(text)) throw Error('Phát hiện khóa trong tài liệu.')
+  if (secretPattern.test(text)) throw Error('Secret detected in document.')
   return { text: text.slice(0, 16000), truncated: text.length > 16000 }
 }

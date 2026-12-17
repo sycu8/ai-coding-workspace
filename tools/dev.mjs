@@ -9,9 +9,9 @@ createServer((r, s) => {
   }
   s.setHeader('Content-Type', 'application/json')
   if (r.url === '/api/status')
-    s.end(JSON.stringify({ user: 'Orange Cloud', local: true, models: ['auto', 'gemma'] }))
+    s.end(JSON.stringify({ user: 'Orange Cloud', local: true, models: ['workers','glm','granite','auto','gemma'] }))
   else {
     s.statusCode = 503
-    s.end(JSON.stringify({ error: 'Bản xem cục bộ. Mở staging để sử dụng dịch vụ Cloudflare.' }))
+    s.end(JSON.stringify({ error: 'Local preview only. Use a private deployment for cloud features.' }))
   }
 }).listen(port, '127.0.0.1')

@@ -3,7 +3,7 @@ export default {
   async fetch(req) {
     const path = new URL(req.url).pathname
     if (req.method === 'GET' && path === '/')
-      return new Response(html, {
+      return new Response(html.replace('<html ', '<html data-sample '), {
         headers: {
           'Content-Type': 'text/html;charset=UTF-8',
           'Content-Security-Policy':
@@ -12,6 +12,6 @@ export default {
       })
     if (req.method === 'GET' && path === '/api/status')
       return Response.json({ user: 'Demo', local: true, models: ['auto', 'gemma'] })
-    return Response.json({ error: 'Demo · API disabled' }, { status: 403 })
+    return Response.json({ error: 'Live APIs require a private workspace' }, { status: 403 })
   },
 }

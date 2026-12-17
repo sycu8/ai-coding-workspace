@@ -71,11 +71,11 @@ export async function cacheKey(b: any) {
     b.history ||
     !b.cache ||
     !b.memory ||
-    b.model !== 'auto'
+    !['auto', 'workers'].includes(b.model)
   )
     return
   const fingerprint = await digest(JSON.stringify([b.project, b.sha, b.focus, b.files, b.memory.notes]))
-  return { fingerprint, id: await digest(JSON.stringify([fingerprint, b.task.trim()])) }
+  return { fingerprint, id: await digest(JSON.stringify([fingerprint, b.model, b.task.trim()])) }
 }
 export async function cached(db: D1Database, b: any) {
   const key = await cacheKey(b)
@@ -88,7 +88,7 @@ export async function cached(db: D1Database, b: any) {
     return new Response(
       JSON.stringify({ t: row.answer }) +
         '\n' +
-        JSON.stringify({ done: true, model: 'cache', route: 'Cache · 0 token sinh mới' }) +
+        JSON.stringify({ done: true, model: 'cache', route: 'Cache · 0 new tokens' }) +
         '\n',
       { headers: { 'content-type': 'application/x-ndjson', 'cache-control': 'no-store' } },
     )

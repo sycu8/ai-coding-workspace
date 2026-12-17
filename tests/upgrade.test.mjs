@@ -36,7 +36,7 @@ test('switch only on quota, once per configured model', async () => {
     retry(['astra', 'gemma'], async () => {
       throw { status: 402 }
     }),
-    /quota/,
+    /quota/i,
   )
 })
 test('early quota in SSE switches, response already started is preserved', async () => {

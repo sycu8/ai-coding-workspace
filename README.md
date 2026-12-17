@@ -2,11 +2,11 @@
 
 # Orange Code
 
-**Tiếng Việt** · [English](README.en.md)
+A nonprofit project by [OrangeCloud.vn](https://orangecloud.vn) · [Star on GitHub](https://github.com/sycu8/ai-coding-workspace) · [Buy Me a Coffee](https://buymeacoffee.com/sycule)
 
-**AI coding workspace trên Cloudflare Workers**
+**An AI coding workspace on Cloudflare Workers**
 
-Từ một yêu cầu trong repo đến bản diff, kiểm thử và bản xem trước ngay trên trình duyệt.
+Explore a repository, ask for a change, run tests and inspect the result from a desktop or phone.
 
 [![MIT](https://img.shields.io/badge/License-MIT-18765D)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/sycu8/ai-coding-workspace)](https://github.com/sycu8/ai-coding-workspace/releases/latest)
@@ -16,51 +16,59 @@ Từ một yêu cầu trong repo đến bản diff, kiểm thử và bản xem t
 ![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?logo=typescript&logoColor=white)
 ![Node.js](https://img.shields.io/badge/Node.js-24-3C873A?logo=nodedotjs&logoColor=white)
 
-[Trang giới thiệu](https://workspace.orangecloud.vn/) · **[Dùng thử trực tiếp](https://workspace.orangecloud.vn/demo)** · [Changelog](CHANGELOG.md)
+[Website](https://workspace.orangecloud.vn/) · **[Try the live demo](https://workspace.orangecloud.vn/demo)** · [Changelog](CHANGELOG.md)
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/sycu8/ai-coding-workspace)
 
-Nút này triển khai **demo giao diện** trên tài khoản của bạn. [Bật backend riêng](SELF_HOSTING.md)
-
-[Tính năng](#tính-năng) · [Mobile](#mobile) · [Chạy thử](#chạy-thử) · [Kiến trúc](#kiến-trúc)
+Deploy the **UI demo** to your account. [Configure a private workspace](SELF_HOSTING.md)
 
 </div>
 
-![Orange Code trên desktop với cây tệp, chat và bản xem trước website Mộc](docs/images/workspace.png)
+![Orange Code with a file explorer, task composer and live preview of the Grove sample site](docs/images/workspace.png)
 
-## Tính năng
+## From a prompt to a pull request
 
-Mỗi repo GitHub có một project riêng. Chọn project, mở tệp cần sửa và gửi yêu cầu cho Agent. Ví dụ với trang Mộc trong ảnh trên, bạn có thể thử yêu cầu sau.
+Each GitHub repository gets its own project. Pick a file and try a focused request like this one.
 
-> Trên màn hình rộng 390 px, giữ tiêu đề trong hai dòng và đưa nút “Khám phá ngay” lên phía trên nếp gấp. Giữ nguyên bố cục desktop. Cho tôi xem diff và preview trước khi mở PR.
+> At 390 px wide, keep the headline to two lines and the main button visible without scrolling. Preserve the desktop layout. Show the diff and preview before opening a pull request.
 
-| Công việc | Orange Code hỗ trợ |
+| Feature | What you can do |
 | --- | --- |
-| Đọc repo | Đồng bộ metadata GitHub theo lịch 15 phút khi bật cron. Mở cây tệp, xem quan hệ import và tìm ngữ cảnh theo phiên bản mã nguồn. |
-| Viết và kiểm tra code | Chat theo project, chạy Agent nền, xem code, diff, terminal và preview. Chạy kiểm thử trong sandbox và tùy chọn cho Agent sửa một lần khi test lỗi. |
-| Chọn model | Định tuyến qua Clef 2, OpenAI, Grok và Workers AI. Khi gặp lỗi hạn mức trước khi bắt đầu trả nội dung, hệ thống có thể thử nhà cung cấp còn lại nếu đã cấu hình. |
-| Kiểm soát chi phí | So sánh độ trễ, token/giây và chi phí ước tính. Theo dõi ngân sách, dùng lại kết quả phù hợp và tìm ngữ cảnh liên quan bằng Vectorize. |
-| Phân tích hình và video | Tải ảnh hoặc video/Reel từ thiết bị. Trình duyệt chọn 4, 8 hoặc 12 khung hình. Có thể thêm lời thoại rồi chuyển kết quả thành yêu cầu cho Agent. |
-| Làm việc với tài liệu | Đưa nội dung PDF, DOCX, XLSX, CSV, Figma hoặc lời nói vào yêu cầu. Hỗ trợ MCP chỉ đọc qua Access. |
-| Phát hành | Xem pull request, trạng thái CI và preview. Người vận hành duyệt merge và triển khai production. Có theo dõi HTTP, Web Push, Telegram và xác nhận khi rollback. |
+| GitHub projects | Sync repository metadata every 15 minutes when the schedule is enabled. Explore imports and retrieve context for the current revision. |
+| Coding agent | Run jobs in the background, inspect diffs and previews, and run sandboxed tests with an optional repair attempt. Review changes before merging or releasing. |
+| Model routing | Route requests across OpenAI, Grok and Workers AI. When a quota error occurs before streaming begins, a configured alternative can take over. |
+| Cost controls | Compare first-token latency, output throughput and estimated costs. Monitor budgets, reuse answers and retrieve relevant context through Vectorize. |
+| AI Studio | Choose 4, 8 or 12 frames from a local video or Reel, optionally include speech, and turn observations into an agent task. Sampling can miss brief motion. Video limits are 250 MB and 10 minutes. Speech processing has separate limits of 50 MB and 120 seconds. |
+| Documents | Add context from PDF, DOCX, XLSX, CSV, Figma or dictation. Use read-only MCP behind Access. |
+| Operations | Review PRs and checks, schedule work, follow HTTP health, configure Web Push or Telegram alerts and confirm rollbacks. |
 
-**Giới hạn cần biết** — Video tối đa 250 MB và 10 phút. Phần nhận dạng lời thoại tùy chọn có giới hạn riêng 50 MB và 120 giây. Phân tích dựa trên các khung hình được chọn nên có thể bỏ sót chuyển động ngắn. Chi phí và hạn mức thực tế phụ thuộc vào API của từng nhà cung cấp.
+![Control Center showing nine project tools](docs/images/control-center.png)
 
-### Trung tâm điều hành
+## Workers AI routing
 
-![Chín nhóm công cụ từ bản đồ mã, pull request, kiểm thử đến chi phí và kết nối MCP](docs/images/control-center.png)
+**Workers AI · Smart** uses local rules to avoid a paid classification request. The default coding workflow plans and reviews with Gemma and edits with GLM. On a quota error before output starts, GLM or Granite can fall back to Gemma. Select **Auto · All providers** to make configured external providers available for supported tasks.
+
+| Task | Default model | USD / million input | USD / million output |
+| --- | --- | ---: | ---: |
+| Code editing | GLM 4.7 Flash | 0.0605 | 0.40 |
+| Planning and review | Gemma 4 26B A4B | 0.10 | 0.30 |
+| Everyday conversation outside repos | Granite 4.0 H Micro | 0.017 | 0.112 |
+| Image text extraction | Gemma 4 26B A4B | 0.10 | 0.30 |
+| Transcription | Whisper Large V3 Turbo | $0.000513 / audio minute | Included |
+
+These are routing defaults, not benchmark results. Use the [cost estimator](https://workspace.orangecloud.vn/#cost) for list-price estimates. Image tokens, reasoning, retries and additional agent steps affect total usage. Check [Cloudflare rates](https://developers.cloudflare.com/workers-ai/platform/pricing/) and the model cards for current pricing. Review OCR output against the original, especially for numbers and tables.
 
 ## Mobile
 
-| Chat theo tệp | Xem trước | Trung tâm điều hành |
+| Task composer | Live preview | Control Center |
 | :---: | :---: | :---: |
-| <img src="docs/images/mobile-chat.png" alt="Gửi yêu cầu từ điện thoại" width="240"> | <img src="docs/images/mobile-preview.png" alt="Xem trang Mộc ở kích thước điện thoại" width="240"> | <img src="docs/images/mobile-center.png" alt="Các công cụ quản lý project trên điện thoại" width="240"> |
+| <img width="240" src="docs/images/mobile-chat.png" alt="Chat with a file selected"> | <img width="240" src="docs/images/mobile-preview.png" alt="Mobile landing page"> | <img width="240" src="docs/images/mobile-center.png" alt="Project tools"> |
 
-Ảnh chụp dùng dự án mẫu Mộc. Thanh công cụ có thể khác giữa các phiên bản.
+The English interface is shown with the Grove sample project.
 
-## Chạy thử
+## Local preview
 
-Dùng Node.js 24 và npm. Bản xem thử chạy cục bộ với dữ liệu mẫu, không cần khóa API.
+Use Node.js 24 and npm.
 
 ```sh
 git clone https://github.com/sycu8/ai-coding-workspace.git
@@ -72,9 +80,9 @@ npm test
 npm run dev
 ```
 
-Mở [127.0.0.1:4118](http://127.0.0.1:4118). Chạy lại `npm run build` sau khi sửa giao diện. Máy chủ local chỉ phục vụ giao diện và trạng thái mẫu. Chat thật, GitHub, sandbox và phát hành cần backend Cloudflare.
+Open [127.0.0.1:4118](http://127.0.0.1:4118). Rebuild after editing the UI. The local preview and Cloudflare demo use sample data and have no live model, GitHub or terminal access.
 
-## Kiến trúc
+## Architecture of the private workspace
 
 ```mermaid
 flowchart TD
@@ -92,14 +100,4 @@ flowchart TD
   GW --> Grok["xAI"]
 ```
 
-### Khi tự triển khai
-
-Đọc [hướng dẫn cấu hình](SELF_HOSTING.md) trước khi chuyển từ demo sang workspace riêng. Nút Deploy mặc định chỉ phục vụ trang mẫu và trạng thái demo. Giao diện ứng dụng hiện dùng tiếng Việt.
-
-1. Thay tài khoản GitHub, ID chủ repo và danh sách tên miền trong mã, giao diện và test. Bản này giới hạn theo `sycu8` và `orangecloud.vn`. Tìm bằng `git grep -nE 'sycu8|74501360|orangecloud'`.
-2. Tạo môi trường riêng có Cloudflare Access, tắt URL workers.dev và preview công khai. Khởi tạo D1 từ [schema.sql](schema.sql), Vectorize cho BGE-M3, Workers AI, AI Gateway có xác thực và hai Durable Object Agent, Runner cùng sandbox.
-3. Cấu hình secret `VAULT` bằng khóa ngẫu nhiên 32 byte dạng base64. Giữ khóa trong môi trường Cloudflare. Chỉ nhập khóa API và token GitHub qua workspace đã được bảo vệ. Gói thuê bao chat và API có thể tính phí riêng.
-4. [tools/stage.mjs](tools/stage.mjs) cập nhật một staging đã tồn tại. Rà lại tên Worker, Gateway và index trước khi dùng. Script đọc `STAGING_HOST`, `CF_ACCOUNT_ID`, `CF_API_TOKEN`, `DB_ID`, `ACCESS_ISSUER`, `ACCESS_AUD` và `ACCESS_OWNER`. Cấu hình thêm `CF_ZONE_ID` khi cần xuất bản lên tên miền riêng.
-5. Kiểm tra quyền Access, giới hạn repo và luồng duyệt trên staging trước khi phát hành. Workflow Checks chỉ kiểm tra mã và chạy test.
-
-Không commit khóa API, file môi trường, dữ liệu D1 hay nội dung từ repo riêng. Repo công khai chỉ chứa mã ứng dụng và dữ liệu minh họa.
+See [Self-hosting](SELF_HOSTING.md) for account isolation, Cloudflare configuration and deployment checks. Run `npm run setup` with your own GitHub identity and domain before connecting credentials. API usage may be billed separately from chat subscriptions.

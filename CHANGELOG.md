@@ -1,3 +1,11 @@
+# 1.1.0 beta
+
+- English interface, sample project and onboarding guide.
+- Workers AI routing for coding, planning and conversation, standalone transcription and image OCR.
+- Optional GitHub OAuth with PKCE, owner validation and automatic public repository sync.
+- Self-host configuration generator and initial D1 schema setup.
+- Nonprofit attribution, project support links and a per-request cost estimator.
+
 # Orange Code v1.0.0
 
 [Try the demo](https://workspace.orangecloud.vn/demo) · [Self-hosting](https://github.com/sycu8/ai-coding-workspace/blob/v1.0.0/SELF_HOSTING.md)
