@@ -11,7 +11,9 @@ test('Worker Access JWT, origin and isolation', async () => {
     iss = 'https://demo.cloudflareaccess.com'
   const mf = new Miniflare({
     modules: true,
-    script: readFileSync('dist/worker.js', 'utf8').replace(
+    script: readFileSync('dist/worker.js', 'utf8').replace('async alarm(){', `async alarm(){
+      this.env.AI={run:async()=>({response:'Mock answer',usage:{input_tokens:12,output_tokens:2}})}
+    `).replace(
       /(\w+) as default};\s*$/,
       (_, worker) =>
         worker +
@@ -69,7 +71,7 @@ test('Worker Access JWT, origin and isolation', async () => {
       return { 'CF-Access-Jwt-Assertion': jwt }
     }
     let owner = await headers()
-    for (const path of ['/api/center', '/api/finance', '/manifest.webmanifest', '/sw.js', '/icon.svg']) {
+    for (const path of ['/api/queue', '/api/center', '/api/finance', '/manifest.webmanifest', '/sw.js', '/icon.svg']) {
       assert.equal((await mf.dispatchFetch(domain + path)).status, 403)
       assert.equal((await mf.dispatchFetch(domain + path, { headers: owner })).status, 200)
     }
@@ -189,6 +191,28 @@ test('Worker Access JWT, origin and isolation', async () => {
       body: JSON.stringify({ files: { '.env': 'foo' }, cmd: 'ls' }),
     })
     assert.equal(resp.status, 400)
+    await db.prepare("INSERT INTO projects(id,repo,branch,private,archived) VALUES('11','sycu8/demo','main',0,0)").run()
+    const submit = async task=>{
+      const r=await mf.dispatchFetch(domain+'/api/run',{method:'POST',
+      headers:{...owner,'x-orange':'1',origin:domain,'Content-Type':'application/json'},
+      body:JSON.stringify({project:'11',repo:'sycu8/demo',mode:'ask',model:'workers',test:'',history:'',task,files:{'a.js':'let i=1'},focus:'a.js'})})
+      assert.equal(r.status,200)
+      return (await r.json()).id
+    }
+    const ids=await Promise.all(['plan','tests','review','risks'].map(submit))
+    assert.equal(new Set(ids).size,4)
+    for(let i=0;i<100;i++){
+      const rows=(await db.prepare("SELECT state FROM jobs WHERE scope='project:11'").all()).results
+      if(rows.every(r=>r.state==='done'||r.state==='error'))break
+      await new Promise(resolve=>setTimeout(resolve,100))
+    }
+    const jobs=await (await mf.dispatchFetch(domain+'/api/queue',{headers:owner})).json()
+    assert.equal(jobs.length,4)
+    assert.ok(jobs.every(j=>j.state==='done'&&!j.request&&!j.result),JSON.stringify(jobs))
+    const finance=await (await mf.dispatchFetch(domain+'/api/finance',{headers:owner})).json()
+    assert.equal(finance.history[0].repo,'sycu8/demo')
+    assert.equal(finance.history[0].i,48)
+    assert.equal(finance.history[0].o,8)
   } finally {
     await mf.dispose()
   }

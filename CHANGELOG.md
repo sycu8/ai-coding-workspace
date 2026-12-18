@@ -1,3 +1,10 @@
+# Orange Code v1.2.0 beta 1
+
+- Assign a brief to three specialists or queue independent tasks across repositories.
+- Limit background concurrency and serialize edit proposals per project.
+- Compare daily and monthly project costs and estimated text savings by repository.
+- Retain project usage metadata for up to 12 calendar months with scheduled cleanup.
+
 # Orange Code v1.1.0
 
 - Private Workers AI savings dashboard with 24-hour workspace and month-to-date project views, model breakdowns and switchable Grok and GPT comparisons. Estimates use existing usage records and require no extra inference.

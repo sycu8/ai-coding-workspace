@@ -64,6 +64,20 @@ Open **Control center → Costs** in the private workspace. Compare the last 24 
 
 The estimate subtracts recorded Workers AI text costs from the cost of the same input and output token counts at the selected uncached rates in [core.ts](src/core.ts). It skips incomplete records and excludes media, routing, embeddings, infrastructure and free allowances. Different models may produce different token counts and quality. Use this comparison for planning, not invoice reconciliation.
 
+### Project history
+
+Filter by repository and choose monthly totals or daily bars for a selected month. Spend includes priced calls across providers. Savings cover eligible Workers AI text calls only. Starting with this version, the 15-minute maintenance schedule retains the current Vietnam calendar month and 11 previous months of project usage metadata. Previously deleted records cannot be restored. Project budgets still reset monthly.
+
+## Parallel agents
+
+Open a repository, load the relevant files and choose **Control center → Queue**.
+
+- **Read tasks** accepts up to eight independent prompts, one per line. Workers AI processes the submitted snapshots.
+- **Three specialists** sends one brief to an architect (GPT), developer (Grok) and reviewer (Workers AI). Missing keys use Workers AI. Each agent returns a separate analysis. Configured providers receive project context and may bill for each call.
+- **Propose edits** runs the existing planning, implementation and review workflow with Workers AI or the provider pair. Each proposal starts from the submitted files. Review each result against the latest code before applying it. The queue panel never applies changes, opens pull requests or deploys code.
+
+D1 admits up to 24 outstanding background tasks. Durable Object alarms claim up to three execution slots across the workspace. Read-only tasks can overlap. Edits for the same project run in submission order. A project budget is checked before inference. Concurrent calls may finish above the remaining budget. Cancellation stops subsequent stages and discards late results, while an in-flight request may still be billed. Interrupted runs fail without automatically repeating inference. Results expire after 24 hours.
+
 ## Mobile
 
 | Task composer | Live preview | Control Center |

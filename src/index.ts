@@ -7,7 +7,7 @@ import { icon, manifest, sw } from './mobile'
 import { pushSetup, alert, monitor, tick, plan } from './automation'
 import { fleet } from './fleet'
 import { analyze, indexProject, recall, vectorStatus } from './studio'
-import { month, listProjects, overview, checkBudget, enqueue } from './monitor'
+import { listProjects, overview, checkBudget, enqueue, claimJob, historyStart } from './monitor'
 import { project, sync, events, enrich, remember, secretPattern } from './projects'
 import { measure, prompt, runKey } from './benchmark'
 import { validate, ddl } from './schema'
@@ -577,11 +577,33 @@ export class Agent extends DurableObject<Env> {
   async alarm() {
     const id = await this.ctx.storage.get<string>('id')
     const db = this.env.DB
-    const row = await db
-      .prepare("UPDATE jobs SET state='running' WHERE id=? AND state='queued' RETURNING request")
-      .bind(id)
-      .first<{ request: string }>()
-    if (!row) return
+    if (!id) return
+    // Arm recovery before claiming. An interrupted inference must never be replayed.
+    await this.ctx.storage.setAlarm(Date.now() + 15 * 60000)
+    const releaseStopped = () =>
+      db.prepare("UPDATE jobs SET state='cancelled' WHERE id=? AND state='stopping'").bind(id).run()
+    const row = await claimJob(db, id)
+    if (!row) {
+      const job = await db
+        .prepare('SELECT state,created FROM jobs WHERE id=?')
+        .bind(id)
+        .first<{ state: string; created: number }>()
+      if (job?.state === 'queued' && job.created > Date.now() - 86400000) {
+        await this.ctx.storage.setAlarm(
+          Date.now() + Math.min(15000, 1500 + Math.floor((Date.now() - job.created) / 10)),
+        )
+      } else {
+        await db
+          .prepare(
+            "UPDATE jobs SET state='error',request=NULL,result=? WHERE id=? AND state IN ('running','queued')",
+          )
+          .bind(JSON.stringify({ error: 'Task interrupted or expired. Review before retrying.' }), id)
+          .run()
+        await releaseStopped()
+        await this.ctx.storage.deleteAlarm()
+      }
+      return
+    }
     try {
       const b = JSON.parse(row.request)
       const result: any = await team(this.env, b, async (stage) => {
@@ -592,6 +614,8 @@ export class Agent extends DurableObject<Env> {
         if (!ok) throw Error('Stopped.')
         await this.ctx.storage.put('stage', stage)
       })
+      result.task = b.task.slice(0, 120)
+      result.baseSha = b.sha
       const gitKey = b.publish ? await githubKey(this.env) : ''
       if (
         b.publish &&
@@ -644,13 +668,16 @@ export class Agent extends DurableObject<Env> {
         }
       }
     } catch (e) {
-      await db
+      const failure = await db
         .prepare("UPDATE jobs SET state='error',request=NULL,result=? WHERE id=? AND state='running'")
         .bind(JSON.stringify({ error: fail(e) }), id)
         .run()
       const failed = JSON.parse(row.request)
-      if (failed.project)
+      if (failure.meta.changes && failed.project)
         await notify(this.env, failed.project, 'Task failed', failed.repo).catch(() => {})
+    } finally {
+      await releaseStopped()
+      await this.ctx.storage.deleteAlarm()
     }
   }
 }
@@ -828,7 +855,7 @@ export default {
     if (event.cron !== '*/15 * * * *') return
     await e.DB.batch([
       e.DB.prepare('DELETE FROM jobs WHERE created<?').bind(Date.now() - 86400000),
-      e.DB.prepare('DELETE FROM project_usage WHERE created<?').bind(month()),
+      e.DB.prepare('DELETE FROM project_usage WHERE created<?').bind(historyStart()),
     ])
     const token = await githubKey(e),
       signal = (id: string, k: string, n: string) => notify(e, id, k, n)
@@ -989,6 +1016,20 @@ export default {
             .bind(Date.now() - 86400000)
             .first(),
         })
+      if (u.pathname === '/api/queue' && req.method === 'GET')
+        return json(
+          (
+            await e.DB.prepare(
+              `SELECT j.id,j.created,j.state,j.model,p.repo,
+          CASE WHEN j.state='running' THEN json_extract(j.result,'$.stage') END stage,
+          json_extract(j.request,'$.mode') mode,COALESCE(substr(json_extract(j.request,'$.task'),1,120),json_extract(j.result,'$.task')) task
+          FROM jobs j JOIN projects p ON j.scope='project:'||p.id
+          WHERE j.created>? ORDER BY j.state IN ('queued','running') DESC,j.created DESC LIMIT 48`,
+            )
+              .bind(Date.now() - 86400000)
+              .all()
+          ).results,
+        )
       if (u.pathname === '/api/history' && req.method === 'GET')
         return json(
           (
@@ -1226,7 +1267,7 @@ export default {
       if (u.pathname === '/api/job') {
         if (b.cancel)
           await e.DB.prepare(
-            "UPDATE jobs SET state='cancelled',request=NULL WHERE id=? AND state IN ('queued','running')",
+            "UPDATE jobs SET state=CASE state WHEN 'queued' THEN 'cancelled' ELSE 'stopping' END,request=NULL,result=NULL WHERE id=? AND state IN ('queued','running')",
           )
             .bind(b.id)
             .run()
@@ -1235,7 +1276,10 @@ export default {
           .first<any>()
         return json(
           row
-            ? { state: row.state, result: JSON.parse(row.result || 'null') }
+            ? {
+                state: row.state === 'stopping' ? 'cancelled' : row.state,
+                result: JSON.parse(row.result || 'null'),
+              }
             : { state: 'error', result: { error: 'Task expired.' } },
         )
       }

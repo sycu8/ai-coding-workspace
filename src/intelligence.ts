@@ -1,7 +1,7 @@
 import { comparisonRates } from './core'
 import { ratings, answers, put } from './records'
 import { secretPattern } from './projects'
-import { month } from './monitor'
+import { month, historyStart } from './monitor'
 export function compress(s: string) {
   const seen = new Set<string>()
   return s
@@ -52,7 +52,7 @@ function generationCosts(db: D1Database, table: 'telemetry' | 'project_usage', s
 export async function finance(db: D1Database) {
   const now = new Date(Date.now() + 25200000),
     days = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 0)).getUTCDate()
-  const [usage, models, tasks, daily, monthly] = await db.batch([
+  const [usage, models, tasks, daily, monthly, history] = await db.batch([
     db
       .prepare(
         'SELECT COUNT(*) n,COUNT(cost) priced,SUM(cost) spent,SUM(input) i,SUM(output) o FROM project_usage WHERE created>=?',
@@ -70,10 +70,26 @@ export async function finance(db: D1Database) {
       .bind(Date.now() - 86400000),
     generationCosts(db, 'telemetry', Date.now() - 86400000),
     generationCosts(db, 'project_usage', month()),
+    db
+      .prepare(
+        `WITH records AS (
+      SELECT p.repo, strftime('%Y-%m-%d',u.created/1000,'unixepoch','+7 hours') day,
+      u.cost,u.input,u.output,CASE WHEN u.model IN ('glm','gemma','granite')
+        AND u.mode IN ('ask','edit','review','plan') AND u.cost>=0
+        AND u.input>=0 AND u.output>=0 AND u.input+u.output>0 THEN 1 ELSE 0 END ok
+      FROM project_usage u JOIN projects p ON u.id=p.id WHERE u.created>=?
+    ) SELECT repo,day,COUNT(*) n,COUNT(cost) priced,SUM(cost) total,
+       SUM(CASE WHEN ok THEN input ELSE 0 END) i,
+       SUM(CASE WHEN ok THEN output ELSE 0 END) o,
+       SUM(CASE WHEN ok THEN cost ELSE 0 END) workers
+       FROM records GROUP BY repo,day ORDER BY day DESC,repo`,
+      )
+      .bind(historyStart()),
   ])
   const stats: any = usage.results[0]
   return {
     stats,
+    history: history.results,
     savings: { daily: daily.results, monthly: monthly.results, rates: comparisonRates },
     models: models.results,
     tasks: tasks.results,
