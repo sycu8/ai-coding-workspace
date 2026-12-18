@@ -1,3 +1,8 @@
+# Orange Code v1.4.0 beta 1
+
+- Narrow long Ask context around requested identifiers, remove duplicate memory and report character reductions.
+- Add opt-in semantic reuse for close paraphrases with context checks, metered BGE-M3 embeddings and project cache clearing.
+
 # Orange Code v1.3.0
 
 - Choose Team coding to assign files with Clef 2, test combined changes, create contributor branches and open one draft PR.

@@ -117,9 +117,11 @@ export async function enrich(db: D1Database, b: any) {
     ),
   ].slice(0, 16)
   const shared = ['orchestrator', 'crew'].includes(b.model)
-  const past = (await events(db, p.id, 60)).filter(
-    (r) => !shared || (b.sha && r.sha === b.sha && !secretPattern.test(r.task + r.answer)),
-  )
+  const cachedAsk =
+    b.cache === true && b.mode === 'ask' && !b.history && ['auto', 'workers'].includes(b.model)
+  const past = (await events(db, p.id, 60))
+    .filter((r) => !cachedAsk || !r.route?.startsWith('[cache] '))
+    .filter((r) => !shared || (b.sha && r.sha === b.sha && !secretPattern.test(r.task + r.answer)))
   const score = (r: (typeof past)[number]) =>
     words.filter((w) => (r.task + ' ' + r.answer).toLowerCase().includes(w)).length
   b.memory = {

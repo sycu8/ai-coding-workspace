@@ -653,6 +653,10 @@ async function poll() {
   }
 }
 let controller
+async function workspaceDigest(files) {
+  const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(files)))
+  return Array.from(new Uint8Array(hash), (n) => n.toString(16).padStart(2, '0')).join('')
+}
 async function ask(body) {
   controller = new AbortController()
   const start = performance.now()
@@ -795,6 +799,10 @@ async function send() {
       publish,
       repair: !!state.repair,
       cache: !!state.cache,
+      semantic: !!state.semantic,
+      compact: state.compact !== false,
+      workspaceDigest:
+        state.cache && mode === 'ask' && !history ? await workspaceDigest(state.files) : undefined,
       scope: state.name,
       project: state.project,
       repo: state.repo,
@@ -1727,6 +1735,7 @@ function launch(initial = 'home') {
       escape,
       tools: actions,
       models: info.models,
+      workspaceDigest,
       icon,
       context,
       openFile,

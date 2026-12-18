@@ -58,6 +58,14 @@ Each GitHub repository gets its own project. Pick a file and try a focused reque
 
 These are routing defaults, not benchmark results. Use the [cost estimator](https://workspace.orangecloud.vn/#cost) for list-price estimates. Image tokens, reasoning, retries and additional agent steps affect total usage. Check [Cloudflare rates](https://developers.cloudflare.com/workers-ai/platform/pricing/) and the model cards for current pricing. Review OCR output against the original, especially for numbers and tables.
 
+## Context compression and semantic cache
+
+Open **Control center → Cache and MCP**. Compression is on by default. Ask can narrow long files around explicit identifiers, marking omitted lines and keeping nearby declarations. Broad requests keep the normal context window. Compression removes repeated prose and duplicate memory entries. Edit requests keep original source windows. The response label reports removed characters, not billed tokens. Disable compression when examining distant dependencies.
+
+Caching is off by default. Enable it to reuse the first Ask response in a fresh project chat for one hour with Auto or Workers AI. Exact hits require no model call. Matching includes the selected model mode, repo, revision, open file digest, focus, compression setting, notes, relevant project history and vector snapshot revision. Cacheable exchanges stay out of subsequent cache lookup history. Clear project cache removes cached responses and embeddings for that project. It does not delete project history.
+
+Opt into **Reuse close paraphrases automatically** for supported English and Vietnamese explanation requests. The subject must match, including identifiers, paths and numbers. BGE-M3 cosine similarity must reach 0.96. This is a heuristic. Embeddings are metered and stored lazily in D1. A missing or invalid embedding falls back to normal generation. Manual search shows broader matches for review. Follow-up turns, background agents, edits and publishing never use automatic answer replay.
+
 ## Workers AI savings
 
 Open **Control center → Costs** in the private workspace. Compare the last 24 hours across the workspace or this month's project calls in Vietnam time. These periods overlap. Switch between Grok 4.7 and GPT-6.3 Astra without sending prompts or making any model requests.

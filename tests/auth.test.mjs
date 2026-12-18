@@ -27,7 +27,13 @@ test('Worker Access JWT, origin and isolation', async () => {
           `export default {fetch(req,env,ctx){
       // Keep request mocks isolated from pending Durable Object alarms.
       env=Object.create(env)
-      env.AI={run:async()=>({answers:{level:'hard'},usage:{input_tokens:12}}),
+      env.AI={run:async(model,q)=>{
+       if(model.includes('bge-m3')){
+         if(q.text[0].startsWith('Clarify')) throw Error('Unavailable')
+         return {data:q.text.map(()=>[1,0]),usage:{input_tokens:5}}
+       }
+       return {answers:{level:'hard'},usage:{input_tokens:12}}
+      },
        gateway:()=>({run:async ({provider,headers,query})=>{
        if(query.max_tokens===512 || query.max_output_tokens===512){
          await env.DB.prepare("INSERT INTO mock_calls VALUES(?)").bind(provider).run()
@@ -258,6 +264,40 @@ test('Worker Access JWT, origin and isolation', async () => {
     assert.equal(finance.history[0].repo, 'sycu8/demo')
     assert.equal(finance.history[0].i, 156)
     assert.equal(finance.history[0].o, 26)
+    const post = async (path, payload) =>
+      mf.dispatchFetch(domain + '/api/' + path, {
+        method: 'POST',
+        headers: { ...owner, 'x-orange': '1', origin: domain, 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      })
+    const ask = async (task) => {
+      const res = await post('stream', {
+        task,
+        project: '11',
+        repo: 'sycu8/demo',
+        sha: 'a'.repeat(40),
+        model: 'auto',
+        mode: 'ask',
+        history: '',
+        files: {},
+        focus: '',
+        test: '',
+        cache: true,
+        semantic: true,
+      })
+      assert.equal(res.status, 200)
+      return (await res.text())
+        .trim()
+        .split('\n')
+        .map((line) => JSON.parse(line))
+        .at(-1).route
+    }
+    assert.match(await ask('Explain getOrderTotal'), /grok/)
+    assert.match(await ask('Explain getOrderTotal'), /Exact cache/)
+    assert.match(await ask('Describe getOrderTotal'), /Semantic cache/)
+    assert.match(await ask('Clarify getOrderTotal'), /grok/)
+    assert.equal((await (await post('cache/clear', { project: '11' })).json()).cleared, 2)
+    assert.match(await ask('Explain getOrderTotal'), /grok/)
   } finally {
     await mf.dispose()
   }

@@ -2,21 +2,7 @@ import { comparisonRates } from './core'
 import { ratings, answers, put } from './records'
 import { secretPattern } from './projects'
 import { month, historyStart } from './monitor'
-export function compress(s: string) {
-  const seen = new Set<string>()
-  return s
-    .split('\n')
-    .reverse()
-    .filter((l) => {
-      if (l.length < 80) return true
-      if (seen.has(l)) return false
-      seen.add(l)
-      return true
-    })
-    .reverse()
-    .join('\n')
-    .replace(/\n{4,}/g, '\n\n')
-}
+export { compress } from './compact'
 export async function selectModel(db: D1Database, keys: string[], fallback: string) {
   if (keys.length < 2) return fallback
   const rows = await db
@@ -102,39 +88,56 @@ async function digest(s: string) {
     (n) => n.toString(16).padStart(2, '0'),
   ).join('')
 }
+const ttl = 3600000
 export async function cacheKey(b: any) {
   if (
     !b.project ||
     !b.sha ||
     b.mode !== 'ask' ||
     b.history ||
-    !b.cache ||
+    b.cache !== true ||
     !b.memory ||
-    !['auto', 'workers'].includes(b.model)
+    !['auto', 'workers'].includes(b.model) ||
+    !b.task?.trim() ||
+    secretPattern.test(JSON.stringify([b.task, b.files, b.memory.notes, b.memory.history]))
   )
     return
-  const fingerprint = await digest(JSON.stringify([b.project, b.sha, b.focus, b.files, b.memory.notes]))
-  return { fingerprint, id: await digest(JSON.stringify([fingerprint, b.model, b.task.trim()])) }
+  const fingerprint = await digest(
+    JSON.stringify([
+      'v2',
+      b.project,
+      b.repo,
+      b.sha,
+      b.model,
+      b.focus,
+      b.files,
+      b.workspaceDigest,
+      b.memory.notes,
+      b.cacheHistory ?? b.memory.history,
+      b.indexVersion,
+      b.compact !== false,
+    ]),
+  )
+  return { fingerprint, id: await digest(JSON.stringify([fingerprint, b.task.trim()])) }
+}
+function replay(answer: string, route: string) {
+  return new Response(
+    JSON.stringify({ t: answer }) + '\n' + JSON.stringify({ done: true, model: 'cache', route }) + '\n',
+    { headers: { 'content-type': 'application/x-ndjson', 'cache-control': 'no-store' } },
+  )
 }
 export async function cached(db: D1Database, b: any) {
   const key = await cacheKey(b)
   if (!key) return
   const row = await db
     .prepare(`SELECT answer FROM ${answers} WHERE id=? AND created>?`)
-    .bind(key.id, Date.now() - 3600000)
+    .bind(key.id, Date.now() - ttl)
     .first<{ answer: string }>()
-  if (row)
-    return new Response(
-      JSON.stringify({ t: row.answer }) +
-        '\n' +
-        JSON.stringify({ done: true, model: 'cache', route: 'Cache · 0 new tokens' }) +
-        '\n',
-      { headers: { 'content-type': 'application/x-ndjson', 'cache-control': 'no-store' } },
-    )
+  if (row) return replay(row.answer, 'Exact cache · 0 new tokens')
 }
 export async function saveAnswer(db: D1Database, b: any, answer: string) {
   const key = await cacheKey(b)
-  if (!key || !answer || answer.length >= 16000 || secretPattern.test(answer + b.task)) return
+  if (!key || !answer?.trim() || answer.length >= 16000 || secretPattern.test(answer)) return
   await put(db, 'occache', key.id, {
     ...key,
     project: b.project,
@@ -142,39 +145,104 @@ export async function saveAnswer(db: D1Database, b: any, answer: string) {
     created: Date.now(),
     task: b.task,
     answer,
+    vector: b.queryVector,
   })
 }
-export async function similar(
-  e: { DB: D1Database; AI: Ai; GATEWAY: string },
-  b: any,
-  track: (usage: any, start: number) => Promise<void>,
-) {
-  const key = await cacheKey({ ...b, mode: 'ask', model: 'auto', history: '', cache: true })
-  if (!key) return []
+
+// Preserve ordered subject words, identifiers, values and operators. Only relax
+// conventional phrasing for explanations. Other questions remain manual matches.
+export function intent(task: string) {
+  const q = task.trim().normalize('NFC')
+  if (
+    q.length > 600 ||
+    /[\r\n]|\b(now|latest|today|currently|yesterday|not|never|without|except|only|no|don't|disable|enable|before|after)\b|không|hiện tại|hôm nay|mới nhất|ngoại trừ/i.test(
+      q,
+    )
+  )
+    return
+  const how = q.match(/^how does (.+) work\??$/i)
+  if (how && how[1].length >= 4) return 'en:' + how[1]
+  const subject = q
+    .replace(
+      /^(?:please\s+)?(?:(?:could|can|would) you (?:please )?)?(?:explain|describe|clarify)(?: to me)?\s+/i,
+      '',
+    )
+    .replace(/^(?:hãy |vui lòng )?(?:giải thích|mô tả)(?: giúp (?:mình|tôi))?\s+/i, '')
+  if (subject === q || subject.length < 4) return
+  const lang = /giải thích|mô tả/i.test(q.slice(0, q.length - subject.length)) ? 'vi' : 'en'
+  return lang + ':' + subject.replace(/[?]$/, '').trim()
+}
+type Env = { DB: D1Database; AI: Ai; GATEWAY: string }
+type Meter = (usage: any, start: number) => Promise<void>
+type Row = { id: string; task: string; answer: string; vector: string | null }
+function validVector(v: any): v is number[] {
+  return (
+    Array.isArray(v) &&
+    v.length > 0 &&
+    v.length <= 1024 &&
+    v.every(Number.isFinite) &&
+    v.some((x) => x !== 0)
+  )
+}
+export async function similar(e: Env, b: any, track: Meter, auto = false) {
+  const key = await cacheKey(
+    auto ? b : { ...b, mode: 'ask', model: b.model || 'auto', history: '', cache: true },
+  )
+  const signature = intent(b.task)
+  if (!key || (auto && !signature) || b.task.length > 1200) return []
   const rows = (
     await e.DB.prepare(
-      `SELECT task,answer FROM ${answers} WHERE project=? AND sha=? AND fingerprint=? AND created>? ORDER BY created DESC LIMIT 12`,
+      `SELECT id,task,answer,vector FROM ${answers} WHERE project=? AND sha=? AND fingerprint=? AND created>? ORDER BY created DESC LIMIT 12`,
     )
-      .bind(b.project, b.sha, key.fingerprint, Date.now() - 3600000)
-      .all<{ task: string; answer: string }>()
-  ).results
+      .bind(b.project, b.sha, key.fingerprint, Date.now() - ttl)
+      .all<Row>()
+  ).results.filter((r) => r.task.length <= 1200 && (!auto || intent(r.task) === signature))
   if (!rows.length) return []
-  const start = Date.now(),
-    text = [b.task, ...rows.map((x) => x.task)].map((t) => t.slice(0, 1200))
+  const vectors = rows.map((r) => (r.vector ? JSON.parse(r.vector) : null))
+  const text = [b.task, ...rows.filter((_, i) => !validVector(vectors[i])).map((r) => r.task)]
+  const start = Date.now()
   const result: any = await e.AI.run(
     '@cf/baai/bge-m3',
     { text },
     { gateway: { id: e.GATEWAY, collectLog: false, skipCache: true } },
   )
   await track(result.usage ?? { estimate: Math.ceil(text.join('').length / 3) }, start)
-  const [q, ...vectors]: number[][] = result.data
-  const dot = (a: number[], b: number[]) => a.reduce((sum, n, i) => sum + n * b[i], 0)
-  return rows
-    .map((r, i) => ({
-      ...r,
-      score: dot(q, vectors[i]) / Math.sqrt(dot(q, q) * dot(vectors[i], vectors[i])),
-    }))
-    .filter((r) => r.score >= 0.8)
+  if (
+    !Array.isArray(result.data) ||
+    result.data.length !== text.length ||
+    !result.data.every(validVector)
+  )
+    return []
+  const [q, ...fresh]: number[][] = result.data
+  if (auto) b.queryVector = q
+  const updates: D1PreparedStatement[] = []
+  const dot = (a: number[], v: number[]) => a.reduce((n, x, i) => n + x * v[i], 0)
+  const matches = rows
+    .map((r, i) => {
+      let v = vectors[i]
+      if (!validVector(v)) {
+        v = fresh.shift()!
+        updates.push(
+          e.DB.prepare(
+            "UPDATE settings SET value=json_set(value,'$.vector',json(?)) WHERE key=? AND json_extract(value,'$.fingerprint')=?",
+          ).bind(JSON.stringify(v), 'occache:' + r.id, key.fingerprint),
+        )
+      }
+      const score = v.length === q.length ? dot(q, v) / Math.sqrt(dot(q, q) * dot(v, v)) : 0
+      return { task: r.task, answer: r.answer, score: Math.min(1, score) }
+    })
+    .filter((r) => Number.isFinite(r.score) && r.score >= (auto ? 0.96 : 0.8))
     .sort((a, b) => b.score - a.score)
     .slice(0, 3)
+  if (updates.length) await e.DB.batch(updates)
+  return matches
+}
+export async function semantic(e: Env, b: any, track: Meter) {
+  if (!b.semantic || !b.cache || !intent(b.task)) return
+  const [match] = await similar(e, b, track, true)
+  if (match)
+    return replay(
+      match.answer,
+      'Semantic cache · ' + (100 * match.score).toFixed(1) + '% · embedding only',
+    )
 }
