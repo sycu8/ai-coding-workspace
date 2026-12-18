@@ -6,9 +6,11 @@ import { cloud, mcp, safeText, figma } from './connect'
 import { icon, manifest, sw } from './mobile'
 import { pushSetup, alert, monitor, tick, plan } from './automation'
 import { fleet } from './fleet'
-import { analyze, indexProject, recall, vectorStatus } from './studio'
+import { saveTeamMemory, analyze, indexProject, recall, vectorStatus } from './studio'
+import { publishCrew, finishCrew } from './crew'
 import { orchestrate } from './orchestrator'
 import {
+  reserve,
   throttle,
   listProjects,
   overview,
@@ -172,7 +174,7 @@ async function metric(
     if (projectId) throw Error('Cannot save project cost.')
   }
 }
-async function generate(e: Env, b: any, stream = false): Promise<any> {
+async function generate(e: Env, b: any, stream = false, deferTests = false): Promise<any> {
   const saving = await checkBudget(e.DB, b.project)
   const { task, focus, files, mode } = b
   if (
@@ -463,7 +465,7 @@ async function generate(e: Env, b: any, stream = false): Promise<any> {
     edits = result.edits
     const next = apply(files, result.edits)
     for (let p of Object.keys(next)) if (next[p] !== files[p]) updated[p] = next[p]
-    if (Object.keys(updated).length) {
+    if (!deferTests && Object.keys(updated).length) {
       try {
         test = await runShell(e, next, b.test || 'test -s index.html && grep -qi "<html" index.html')
       } catch {
@@ -619,41 +621,63 @@ export class Agent extends DurableObject<Env> {
     }
     try {
       const b = JSON.parse(row.request)
-      const result: any =
-        b.model === 'orchestrator'
-          ? await orchestrate(
-              this.env.DB,
-              id,
-              b,
-              async (questions) => {
-                const start = Date.now()
-                const decision: any = await (this.env.AI as any).run(
-                  models.clef,
-                  { state: b.task, questions },
-                  { gateway: { id: this.env.GATEWAY, skipCache: true, collectLog: false } },
-                )
-                await metric(
-                  this.env,
-                  'clef',
-                  'route',
-                  'Orchestrator',
-                  decision.usage,
-                  start,
-                  null,
-                  b.project,
-                )
-                return { answers: decision.answers, cost: price('clef', decision.usage) }
-              },
-              (input) => generate(this.env, input),
-            )
-          : await team(this.env, b, async (stage) => {
-              const ok = await db
-                .prepare("UPDATE jobs SET result=? WHERE id=? AND state='running' RETURNING id")
-                .bind(JSON.stringify({ stage }), id)
-                .first()
-              if (!ok) throw Error('Stopped.')
-              await this.ctx.storage.put('stage', stage)
-            })
+      const result: any = ['orchestrator', 'crew'].includes(b.model)
+        ? await orchestrate(
+            this.env.DB,
+            id,
+            b,
+            async (questions) => {
+              const start = Date.now()
+              const decision: any = await (this.env.AI as any).run(
+                models.clef,
+                { state: b.task, questions },
+                { gateway: { id: this.env.GATEWAY, skipCache: true, collectLog: false } },
+              )
+              await metric(
+                this.env,
+                'clef',
+                'route',
+                'Orchestrator',
+                decision.usage,
+                start,
+                null,
+                b.project,
+              )
+              return { answers: decision.answers, cost: price('clef', decision.usage) }
+            },
+            (input) => generate(this.env, input, false, true),
+          )
+        : await team(this.env, b, async (stage) => {
+            const ok = await db
+              .prepare("UPDATE jobs SET result=? WHERE id=? AND state='running' RETURNING id")
+              .bind(JSON.stringify({ stage }), id)
+              .first()
+            if (!ok) throw Error('Stopped.')
+            await this.ctx.storage.put('stage', stage)
+          })
+      if (b.model === 'crew') {
+        const active = async () => {
+          if (!(await db.prepare("SELECT id FROM jobs WHERE id=? AND state='running'").bind(id).first()))
+            throw Error('Stopped.')
+        }
+        try {
+          await finishCrew(
+            b,
+            result,
+            async (files) => {
+              await reserve(db, id, 1, 'Testing combined changes')
+              return (await runShell(this.env, files, b.test)).exit
+            },
+            async (patches) => {
+              await reserve(db, id, 1, 'Creating team branches and draft PR')
+              return publishCrew(b, patches, await githubKey(this.env), active)
+            },
+          )
+        } catch (err) {
+          result.publishError = fail(err)
+        }
+      }
+      delete result.patches
       result.task = b.task.slice(0, 120)
       result.baseSha = b.sha
       const gitKey = b.publish ? await githubKey(this.env) : ''
@@ -700,6 +724,11 @@ export class Agent extends DurableObject<Env> {
             .run()
             .catch(() => {})
         await remember(db, b, result.summary, result.route, id!).catch(() => {})
+        if (['crew', 'orchestrator'].includes(b.model) && !result.partial && !result.publishError) {
+          await saveTeamMemory(this.env, b, result.summary, (model, usage, start, project) =>
+            metric(this.env, model, 'memory', model, usage, start, null, project),
+          ).catch(() => false)
+        }
         if (b.project) {
           const failed = result.test?.exit > 0 || result.approved === false
           await notify(this.env, b.project, failed ? 'Review needed' : 'Complete', b.repo).catch(
@@ -1061,6 +1090,8 @@ export default {
           (
             await e.DB.prepare(
               `SELECT j.id,j.created,j.state,j.model,p.repo,
+          json_extract(j.result,'$.pr.url') pr,json_extract(j.result,'$.publishError') notice,
+          json_extract(j.result,'$.agents') agents, json_extract(j.result,'$.shared') shared,
           CASE WHEN j.state='running' THEN json_extract(j.result,'$.stage') END stage,
           json_extract(j.request,'$.mode') mode,COALESCE(substr(json_extract(j.request,'$.task'),1,120),json_extract(j.result,'$.task')) task
           FROM jobs j JOIN projects p ON j.scope='project:'||p.id
@@ -1295,12 +1326,33 @@ export default {
             !Object.keys(b.files).length)
         )
           throw Error('Orchestration requires a read-only project job with files.')
+        if (
+          b.model === 'crew' &&
+          (u.pathname !== '/api/run' ||
+            b.mode !== 'edit' ||
+            !b.project ||
+            b.publish ||
+            b.createDraft !== true ||
+            !b.test.trim() ||
+            !Object.keys(b.files).length ||
+            !b.base ||
+            !/^[0-9a-f]{40}$/.test(b.sha) ||
+            !(await githubKey(e)))
+        )
+          throw Error(
+            'Team coding requires a connected repository, clean snapshot, test command and explicit draft PR request.',
+          )
         delete b.patch
         delete b.scheduled
         delete b.scheduleId
         b.history = compress(b.history)
         if (b.publish && b.mode !== 'edit') throw Error('Only agents can create PRs.')
         await enrich(e.DB, b)
+        if (b.model === 'crew') {
+          const repo = await project(e.DB, b.project)
+          if (repo.archived || repo.branch !== b.base || secretPattern.test(JSON.stringify(b.files)))
+            throw Error('Refresh the project and remove sensitive files.')
+        }
         if (u.pathname === '/api/stream' && b.mode === 'ask') {
           const hit = await cached(e.DB, b)
           if (hit) return hit

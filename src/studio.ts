@@ -98,7 +98,12 @@ export async function analyze(e: Env, b: any, meter: Meter) {
     throw Error('No safe result to display.')
   return { answer: answer.slice(0, 10000), transcript }
 }
-type Snapshot = { sha: string; at: number; rows: { id: string; path: string; text: string }[] }
+type Snapshot = {
+  team?: { id: string; path: string; text: string; commit: string }[]
+  sha: string
+  at: number
+  rows: { id: string; path: string; text: string }[]
+}
 async function snapshot(db: D1Database, id: string): Promise<Snapshot | null> {
   const value = await db
     .prepare('SELECT value FROM settings WHERE key=?')
@@ -108,7 +113,13 @@ async function snapshot(db: D1Database, id: string): Promise<Snapshot | null> {
 }
 export async function vectorStatus(e: Env, id: string) {
   const s = await snapshot(e.DB, id)
-  return { enabled: !!e.MEMORY, count: s?.rows.length || 0, at: s?.at, sha: s?.sha }
+  return {
+    enabled: !!e.MEMORY,
+    count: (s?.rows.length || 0) + (s?.team?.length || 0),
+    team: s?.team?.length || 0,
+    at: s?.at,
+    sha: s?.sha,
+  }
 }
 async function embed(e: Env, id: string, text: string[], meter: Meter) {
   await checkBudget(e.DB, id)
@@ -130,7 +141,7 @@ export async function indexProject(e: Env, b: any, meter: Meter) {
     old = await snapshot(e.DB, p.id),
     key = 'vectors:' + p.id
   if (b.clear === true) {
-    if (old) await e.MEMORY.deleteByIds(old.rows.map((x) => x.id))
+    if (old) await e.MEMORY.deleteByIds([...old.rows, ...(old.team || [])].map((x) => x.id))
     await e.DB.prepare('DELETE FROM settings WHERE key=?').bind(key).run()
     return { count: 0 }
   }
@@ -150,7 +161,7 @@ export async function indexProject(e: Env, b: any, meter: Meter) {
     if (!more) break
   }
   for (const event of await events(e.DB, p.id, 8)) {
-    if (event.sha && event.sha !== b.sha) continue
+    if (event.sha !== b.sha) continue
     const text = event.task.slice(0, 250) + '\n' + event.answer.slice(0, 720)
     if (!secretPattern.test(text)) rows.push({ id: crypto.randomUUID(), path: 'History', text })
   }
@@ -171,14 +182,15 @@ export async function indexProject(e: Env, b: any, meter: Meter) {
     await e.MEMORY.deleteByIds(rows.map((x) => x.id))
     throw err
   }
-  if (old) await e.MEMORY.deleteByIds(old.rows.map((x) => x.id))
+  if (old) await e.MEMORY.deleteByIds([...old.rows, ...(old.team || [])].map((x) => x.id))
   return { count: rows.length }
 }
 export async function recall(e: Env, b: any, meter: Meter) {
   if (!e.MEMORY || !b.project || !b.sha || !b.memory) return
   const s = await snapshot(e.DB, b.project)
-  if (!s || s.sha !== b.sha) return
-  const eligible = s.rows.filter(
+  if (!s) return
+  const pool = [...(s.sha === b.sha ? s.rows : []), ...(s.team || []).filter((x) => x.commit === b.sha)]
+  const eligible = pool.filter(
     (x) =>
       !Object.hasOwn(b.files, x.path) ||
       (b.files[x.path].length > 3600 && b.files[x.path].includes(x.text)),
@@ -194,4 +206,43 @@ export async function recall(e: Env, b: any, meter: Meter) {
     b.memory.related = hits.map((x) => [x!.path, x!.text.slice(0, 800)])
     b.memory.history = b.memory.history.slice(0, 1)
   }
+}
+
+// Only compact team answers are indexed automatically. File excerpts remain opt-in.
+export async function saveTeamMemory(e: Env, b: any, summary: string, meter: Meter) {
+  if (!e.MEMORY || !b.project || !b.sha || !summary || secretPattern.test(summary + b.task)) return false
+  const p = await project(e.DB, b.project)
+  if (p.repo !== b.repo || !/^[0-9a-f]{40}$/.test(b.sha)) return false
+  const key = 'vectors:' + p.id
+  const old = await snapshot(e.DB, p.id)
+  const text =
+    b.task.slice(0, 220) + '\n' + summary.replace(/```[\s\S]*?(```|$)/g, '[code omitted]').slice(0, 720)
+  if (old?.team?.some((r) => r.text === text && r.commit === b.sha)) return true
+  const [values] = await embed(e, p.id, [text], meter)
+  const id = crypto.randomUUID()
+  const row = { id, path: 'Team summary', text, commit: b.sha }
+  const previous = old?.team || []
+  const fresh = {
+    sha: old?.rows.length ? old.sha : b.sha,
+    rows: old?.rows || [],
+    at: Date.now(),
+    team: [row, ...previous.slice(0, 7)],
+  }
+  await e.MEMORY.upsert([{ id, namespace: 'p' + p.id, values }])
+  let stored = false
+  try {
+    // A concurrent clear or reindex wins. Never restore a replaced snapshot.
+    const write = old
+      ? e.DB.prepare('UPDATE settings SET value=? WHERE key=? AND value=?').bind(
+          JSON.stringify(fresh),
+          key,
+          JSON.stringify(old),
+        )
+      : e.DB.prepare('INSERT OR IGNORE INTO settings VALUES(?,?)').bind(key, JSON.stringify(fresh))
+    stored = !!(await write.run()).meta.changes
+  } finally {
+    if (!stored) await e.MEMORY.deleteByIds([id])
+  }
+  if (stored && previous.length >= 8) await e.MEMORY.deleteByIds(previous.slice(7).map((x) => x.id))
+  return stored
 }

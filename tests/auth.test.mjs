@@ -16,6 +16,7 @@ test('Worker Access JWT, origin and isolation', async () => {
         'async alarm(){',
         `async alarm(){
       this.env.AI={run:async(model,q)=>q.questions?{answers:{tests:0.99,performance:0.9},usage:{input_tokens:10}}:{response:'Mock answer',usage:{input_tokens:12,output_tokens:2}}}
+      await new Promise(resolve=>setTimeout(resolve,150))
     `,
       )
       .replace(
@@ -24,6 +25,8 @@ test('Worker Access JWT, origin and isolation', async () => {
           worker +
           ' as originalWorker};' +
           `export default {fetch(req,env,ctx){
+      // Keep request mocks isolated from pending Durable Object alarms.
+      env=Object.create(env)
       env.AI={run:async()=>({answers:{level:'hard'},usage:{input_tokens:12}}),
        gateway:()=>({run:async ({provider,headers,query})=>{
        if(query.max_tokens===512 || query.max_output_tokens===512){
@@ -232,20 +235,24 @@ test('Worker Access JWT, origin and isolation', async () => {
     const ids = await Promise.all(Array.from({ length: 10 }, (_, i) => submit('Task ' + i)))
     assert.equal(new Set(ids).size, 10)
     const group = await submit('Improve throughput', 'orchestrator')
-    for (let i = 0; i < 200; i++) {
+    for (let i = 0; i < 1200; i++) {
+      await mf.dispatchFetch(domain + '/api/status', { headers: owner })
       const rows = (await db.prepare("SELECT state FROM jobs WHERE scope='project:11'").all()).results
       if (rows.every((r) => r.state === 'done' || r.state === 'error')) break
-      await new Promise((resolve) => setTimeout(resolve, 100))
+      await new Promise((resolve) => setTimeout(resolve, 10))
     }
     const jobs = await (await mf.dispatchFetch(domain + '/api/queue', { headers: owner })).json()
     assert.equal(jobs.length, 11)
     const combined = JSON.parse(
       await db.prepare('SELECT result FROM jobs WHERE id=?').bind(group).first('result'),
     )
+    assert.ok(combined.route, JSON.stringify(combined))
     assert.match(combined.route, /Clef 2.*2\/2.*synthesized/)
     assert.ok(
       jobs.every((j) => j.state === 'done' && !j.request && !j.result),
-      JSON.stringify(jobs),
+      JSON.stringify(
+        (await db.prepare("SELECT id,state,result FROM jobs WHERE state!='done'").all()).results,
+      ),
     )
     const finance = await (await mf.dispatchFetch(domain + '/api/finance', { headers: owner })).json()
     assert.equal(finance.history[0].repo, 'sycu8/demo')

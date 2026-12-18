@@ -1,3 +1,10 @@
+# Orange Code v1.3.0
+
+- Choose Team coding to assign files with Clef 2, test combined changes, create contributor branches and open one draft PR.
+- Track specialist tasks, progress, models, token counts and estimated costs in the queue.
+- Reuse commit-scoped D1 history, Vectorize retrieval and short findings across agents.
+- Existing analysis mode stays read-only. Team publishing requires explicit confirmation and a sandbox test. No database migration is needed.
+
 # Orange Code v1.2.0
 
 - Route one brief with Clef 2 to up to ten specialists and combine their findings into one response.

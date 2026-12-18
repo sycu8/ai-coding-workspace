@@ -15,6 +15,9 @@ with sync_playwright() as pl:
             body = r.request.post_data_json
             assert not body.get('publish')
             jobs.append(dict(id=str(len(jobs)),repo=body['repo'],created=1800000000000,task=body['task'],state='queued',model=body['model']))
+            if body['model']=='crew':
+                assert body['createDraft'] and body['test']=='node test.js'
+                jobs[-1].update(state='done',pr='https://github.com/demo/repo/pull/1',agents='[{"role":"tests","action":"Review tests","model":"glm","state":"done","input":55,"output":32,"cost":0.00003}]',shared='{"history":1,"vectors":2}')
             r.fulfill(json={'id':jobs[-1]['id']})
         def job(r):
             body = r.request.post_data_json
@@ -47,6 +50,18 @@ with sync_playwright() as pl:
         page.get_by_text('Queue tasks',exact=True).click()
         page.get_by_text('1 of 1 accepted').wait_for()
         assert len(jobs)==4 and jobs[-1]['model']=='orchestrator'
+        page.locator('#hub select').first.select_option('crew')
+        page.locator('#hub textarea').first.fill('Update the implementation')
+        page.locator('.crewSettings input[type=text]').fill('node test.js')
+        page.get_by_text('Queue tasks',exact=True).click()
+        page.get_by_text('Confirm draft creation',exact=False).first.wait_for()
+        assert len(jobs)==4
+        page.locator('.crewSettings input[type=checkbox]').check()
+        page.get_by_text('Queue tasks',exact=True).click()
+        page.locator('.agentMetric').first.wait_for()
+        assert '55 in / 32 out' in page.inner_text('.agentMetric')
+        assert page.locator('.agentList a').first.get_attribute('href').endswith('/pull/1')
+        assert page.evaluate("document.querySelector('#popup').scrollWidth <= document.querySelector('#popup').clientWidth+1")
         assert not errors,errors
         print(width,'PASS')
         page.close()

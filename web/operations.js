@@ -78,9 +78,9 @@ export function trends(box, data, { add, panel, usd, ref }) {
 }
 
 export function assignment(text, mode, models) {
-  if (mode === 'orchestrator') {
+  if (mode === 'orchestrator' || mode === 'crew') {
     if (!text.trim() || text.length > 4800) throw Error('Enter a brief of up to 4,800 characters.')
-    return [{ mode: 'ask', model: 'orchestrator', task: text.trim() }]
+    return [{ mode: mode === 'crew' ? 'edit' : 'ask', model: mode, task: text.trim() }]
   }
   const prompts = text
     .trim()
@@ -117,7 +117,7 @@ export function queue(box, ctx, { add, field, button, panel }) {
   const card = panel(
     box,
     'Parallel agents',
-    'Up to 10 concurrent agents across projects. Edits in the same repository wait their turn. Each proposal uses the original open files. No automatic apply, PR, merge or deploy.',
+    'Up to 10 concurrent agents across projects. Edits in the same repository wait their turn. Each proposal uses the original open files. Only Team coding can open a draft PR. Merge and deployment require review.',
   )
   const list = add(box, 'div', '', 'agentList')
   const status = add(card, 'p')
@@ -142,6 +142,25 @@ export function queue(box, ctx, { add, field, button, panel }) {
           active.filter((j) => j.state === 'queued').length +
           ' queued · Latest project jobs (24h)',
       )
+      const all = jobs.flatMap((j) => (j.agents ? JSON.parse(j.agents) : []))
+      if (all.length) {
+        const totals = add(list, 'div', '', 'agentTotals')
+        for (const [label, value] of [
+          ['Specialists running', all.filter((x) => x.state === 'running').length],
+          ['Input tokens', all.reduce((n, x) => n + (x.input || 0), 0).toLocaleString('en-US')],
+          ['Output tokens', all.reduce((n, x) => n + (x.output || 0), 0).toLocaleString('en-US')],
+          ['Estimated cost', '$' + all.reduce((n, x) => n + (x.cost || 0), 0).toFixed(5)],
+        ]) {
+          const tile = add(totals, 'div')
+          add(tile, 'small', label)
+          add(tile, 'b', value)
+        }
+        add(
+          list,
+          'small',
+          'Reported specialist usage in this list · Excludes routing, synthesis and embeddings. Active jobs refresh every 2 seconds.',
+        )
+      }
       for (const job of jobs) {
         const row = panel(
           list,
@@ -150,6 +169,44 @@ export function queue(box, ctx, { add, field, button, panel }) {
             .filter(Boolean)
             .join(' · '),
         )
+        if (job.agents) {
+          const agents = JSON.parse(job.agents),
+            shared = JSON.parse(job.shared || '{}')
+          const done = agents.filter((x) => ['done', 'error', 'skipped'].includes(x.state)).length
+          const section = add(row, 'section', '', 'agentStats')
+          add(section, 'b', done + ' / ' + agents.length + ' finished · Shared memory')
+          add(
+            section,
+            'small',
+            (shared.history || 0) + ' history · ' + (shared.vectors || 0) + ' vector matches',
+          )
+          const progress = add(section, 'progress')
+          progress.max = agents.length
+          progress.value = done
+          progress.setAttribute('aria-label', 'Specialists finished')
+          for (const agent of agents) {
+            const line = add(section, 'div', '', 'agentMetric')
+            add(line, 'b', agent.role + ' · ' + (agent.model || 'pending'))
+            add(line, 'span', agent.state)
+            add(line, 'small', agent.action || '')
+            add(
+              line,
+              'small',
+              (agent.input ?? '—') +
+                ' in / ' +
+                (agent.output ?? '—') +
+                ' out · ' +
+                (agent.cost == null ? 'Cost pending or unavailable' : '$' + agent.cost.toFixed(6)),
+            )
+          }
+        }
+        if (job.pr && /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+$/.test(job.pr)) {
+          const link = add(row, 'a', 'Open draft PR')
+          link.href = job.pr
+          link.target = '_blank'
+          link.rel = 'noopener noreferrer'
+        }
+        if (job.notice) add(row, 'p', job.notice)
         if (active.includes(job))
           button(row, 'Cancel', async () => {
             await api('job', { id: job.id, cancel: true })
@@ -169,7 +226,9 @@ export function queue(box, ctx, { add, field, button, panel }) {
               row,
               'pre',
               result?.specialists
-                ? result.summary +
+                ? (result.pr?.branches?.map((x) => x.name).join('\n') || result.publishError || '') +
+                    '\n' +
+                    result.summary +
                     '\n\n' +
                     result.route +
                     '\n\n' +
@@ -183,7 +242,7 @@ export function queue(box, ctx, { add, field, button, panel }) {
         }
       }
       if (active.length || jobs.some((j) => j.state === 'stopping'))
-        timer = setTimeout(() => refresh().catch((e) => (status.textContent = e.message)), 5000)
+        timer = setTimeout(() => refresh().catch((e) => (status.textContent = e.message)), 2000)
     } finally {
       loading = false
     }
@@ -193,20 +252,37 @@ export function queue(box, ctx, { add, field, button, panel }) {
     const mode = picker(add, card, 'Assignment', [
       ['read', 'Workers AI · Read tasks in parallel'],
       ['orchestrator', 'Agent Orchestrator · Clef 2'],
+      ['crew', 'Team coding · Branches + draft PR'],
       ['team', 'Three specialists · One brief'],
       ['edit', 'Workers AI · Propose edits'],
       ['pair', 'GPT + Grok + Workers AI · Propose edits'],
     ])
     const prompt = field(card, 'One brief or up to 10 tasks, one per line', 'textarea')
+    const settings = add(card, 'div', '', 'crewSettings')
+    const command = field(settings, 'Combined sandbox test', 'text', s.test || '')
+    const consent = field(
+      settings,
+      'Create GitHub branches and one draft PR after checks pass',
+      'checkbox',
+      false,
+    )
     const note = add(card, 'p')
     mode.onchange = () => {
+      settings.hidden = mode.value !== 'crew'
+      consent.checked = false
+      if (mode.value === 'crew') {
+        note.textContent =
+          s.repo +
+          ' · Shared memory saves short team summaries. Clef 2 assigns open files to specialists. Each contributor gets a branch. GitHub workflows may run. Configured GPT and Grok providers may receive code and incur charges.'
+        return
+      }
       note.textContent =
         s.repo +
         ' · ' +
         Object.keys(s.files).length +
         ' open files. ' +
         (mode.value === 'orchestrator'
-          ? 'One brief. Clef 2 selects up to 10 specialists. GPT and Grok may receive code when configured. Workers AI combines findings. API charges may apply.'
+          ? 'One brief. Shared memory saves short team summaries. Clef 2 selects up to 10 specialists. GPT and Grok may receive code when configured. Workers AI combines findings. API charges may apply.'
           : mode.value === 'team'
             ? 'Three independent analyses. Architect uses GPT, developer uses Grok and reviewer uses Workers AI. Missing keys fall back to Workers AI. External API charges may apply.'
             : mode.value === 'pair'
@@ -229,6 +305,18 @@ export function queue(box, ctx, { add, field, button, panel }) {
           files: { ...s.files },
           history: '',
           test: '',
+        }
+        if (mode.value === 'crew') {
+          if (!consent.checked || !command.value.trim())
+            throw Error('Confirm draft creation and provide a test command.')
+          if (
+            !s.sha ||
+            !s.base ||
+            Object.keys(s.files).some((path) => s.files[path] !== s.baseFiles?.[path])
+          )
+            throw Error('Refresh the project and use clean files.')
+          Object.assign(snapshot, { createDraft: true, base: s.base, test: command.value.trim() })
+          consent.checked = false
         }
         let sent = 0
         prompt.disabled = mode.disabled = true

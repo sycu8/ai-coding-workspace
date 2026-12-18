@@ -75,9 +75,23 @@ Open a repository, load the relevant files and choose **Control center → Queue
 - **Read tasks** accepts up to ten independent prompts, one per line. Workers AI processes the submitted snapshots.
 - **Agent Orchestrator · Clef 2** accepts one brief, including multiple lines. Clef 2 classifies the required work across ten roles. A role with probability at least 0.55 receives a scoped subtask. If none pass, the highest ranked role runs. An unavailable router falls back to one Workers AI analysis. Architecture uses GPT and implementation uses Grok when their keys are available. The remaining specialists use Workers AI. The coordinator combines multiple findings with Workers AI and labels partial results. It returns advice and never edits files. A full run can make one routing call, ten specialist calls and one synthesis call, plus any quota fallbacks.
 - **Three specialists** sends one brief to an architect (GPT), developer (Grok) and reviewer (Workers AI). Missing keys use Workers AI. Each agent returns a separate analysis. Configured providers receive project context and may bill for each call.
-- **Propose edits** runs the existing planning, implementation and review workflow with Workers AI or the provider pair. Each proposal starts from the submitted files. Review each result against the latest code before applying it. The queue panel never applies changes, opens pull requests or deploys code.
+- **Propose edits** runs the existing planning, implementation and review workflow with Workers AI or the provider pair. Each proposal starts from the submitted files. Review each result against the latest code before applying it. This mode does not publish changes.
 
 D1 admits up to 24 outstanding background tasks. Durable Object alarms claim up to ten execution slots across the workspace. Orchestrated specialists and standalone jobs share the same slots. At 80% of monthly project spend, new work for that project is limited to two slots and orchestration prefers Workers AI. A quota or rate-limit response temporarily reduces new background admission to two slots across the workspace for 60 seconds. In-flight work can finish. Interactive chat is separate. Read-only tasks can overlap. Edits for the same project run in submission order. A project budget is checked before inference. Concurrent calls may finish above the remaining budget. Cancellation stops subsequent stages and discards late results, while an in-flight request may still be billed. Interrupted runs fail without automatically repeating inference. Results expire after 24 hours.
+
+## Team coding and live dashboard
+
+Choose **Control center → Queue → Team coding** with a saved GitHub credential and clean files from the default branch. Supply a test command that works on the open files in the isolated sandbox and confirm draft creation. Clef 2 selects specialties. The coordinator assigns each file to one editor. Other specialists can review the brief.
+
+The coordinator checks the combined files once, verifies the GitHub snapshot and creates a separate branch per contributor with changes. A multi-parent commit joins the patches on an integration branch and opens one draft PR. Partial results, conflicting ownership, local changes and failed checks block publication. A GitHub failure or cancellation after publication starts may leave branches for review. GitHub workflows can run on branch creation. Merge and deployment remain owner decisions.
+
+The queue polls every two seconds during active work. Each specialist shows its assignment, state, model, reported tokens and estimated cost. Separate routing, embedding and synthesis calls are excluded from the specialist totals. Open Costs for project usage.
+
+## Shared agent memory
+
+The coordinator sends one retrieval request per brief when eligible vectors exist. Specialists reuse a compact D1 history entry and up to two Vectorize matches scoped to the repository and commit. Later waves receive short findings from earlier waves. Successful team runs can embed a short summary using BGE-M3 and keep the last eight summaries per repository. Embedding calls may incur usage charges. Without Vectorize the workspace still uses D1 history.
+
+Use **Project → Vectorize memory → Reindex** to include open file excerpts and refresh the snapshot. **Clear index** removes the project vectors and snapshot. D1 project history is separate. A later team run can create a new index.
 
 ## Mobile
 
