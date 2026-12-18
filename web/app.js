@@ -1726,6 +1726,7 @@ function launch(initial = 'home') {
       state,
       escape,
       tools: actions,
+      models: info.models,
       icon,
       context,
       openFile,

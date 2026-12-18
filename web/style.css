@@ -1306,7 +1306,8 @@ pre {
     font-size: 14px;
   }
 }
-.costControls, .costLine {
+.costControls,
+.costLine {
   display: flex;
   gap: 8px 16px;
   flex-wrap: wrap;
@@ -1339,4 +1340,37 @@ pre {
   justify-content: space-between;
   padding: 8px 0;
   border-top: 1px solid var(--line);
+}
+.trendChart,
+.agentList {
+  max-height: 46vh;
+  overflow: auto;
+  font-variant-numeric: tabular-nums;
+}
+.trendChart section {
+  border-top: 1px solid var(--line);
+  padding: 10px 2px;
+}
+.costBar {
+  display: grid;
+  grid-template-columns: 44px 1fr auto;
+  gap: 8px;
+  align-items: center;
+  margin-top: 6px;
+  font-size: 12px;
+}
+.costBar progress {
+  width: 100%;
+  min-width: 0;
+  height: 12px;
+  accent-color: #788295;
+}
+.costBar:last-child progress {
+  accent-color: #167052;
+}
+.costBar:last-child progress.extra {
+  accent-color: #af4116;
+}
+.agentList pre {
+  white-space: pre-wrap;
 }

@@ -1,3 +1,4 @@
+import { queue, trends } from './operations.js'
 export function graph(paths, files) {
   const known = new Set(paths),
     edges = [],
@@ -42,7 +43,7 @@ export function center(ctx, initial = 'home') {
     map: ['Code map', 'Files and dependencies'],
     prs: ['Pull requests', 'Diff, preview and CI'],
     test: ['Tests', 'Create tests and fix bugs'],
-    queue: ['Queue', 'Schedule reviews and track commits'],
+    queue: ['Queue', 'Parallel agents and scheduled reviews'],
     inbox: ['Notifications', 'Health, push and Telegram'],
     cost: ['Costs', 'Workers AI savings and forecasts'],
     cloud: ['Cloudflare', 'Infrastructure and billing'],
@@ -186,6 +187,7 @@ export function center(ctx, initial = 'home') {
       )
     }
     render()
+    return baseline
   }
   async function external(path, key, header, body = {}) {
     const token = key.value.trim()
@@ -409,7 +411,8 @@ export function center(ctx, initial = 'home') {
       })
     }
     if (id === 'queue') {
-      need()
+      queue(box, ctx, { add, field, button, panel })
+      if (!s.project) return
       const row = panel(
         box,
         'Scheduled review · ' + s.name,
@@ -548,7 +551,10 @@ export function center(ctx, initial = 'home') {
     }
     if (id === 'cost') {
       const d = await api('finance')
-      if (d.savings) savings(box, d.savings)
+      if (d.savings) {
+        const ref = savings(box, d.savings)
+        if (d.history) trends(box, d, { add, panel, usd, ref })
+      }
       const a = panel(
         box,
         'Monthly project costs · Vietnam time',

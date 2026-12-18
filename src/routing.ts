@@ -11,12 +11,17 @@ export function quota(err: any) {
     )
   )
 }
-export async function retry<T>(order: string[], call: (m: string) => Promise<T>) {
+export async function retry<T>(
+  order: string[],
+  call: (m: string) => Promise<T>,
+  onLimit?: () => Promise<void>,
+) {
   for (const m of order) {
     try {
       return await call(m)
     } catch (err) {
       if (!quota(err)) throw err
+      await onLimit?.()
     }
   }
   throw Error('Quota exhausted for all available models.')

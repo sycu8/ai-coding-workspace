@@ -178,7 +178,7 @@ test('Vietnam billing month and independent budget stops', async () => {
     )
     const task = (i) => ({ project: i, scope: 'project:' + i })
     await Promise.all([enqueue(db, 'a', task('1')), enqueue(db, 'b', task('2'))])
-    await assert.rejects(enqueue(db, 'c', task('1')), /agent/i)
+    await enqueue(db, 'c', task('1'))
     await db.prepare("INSERT INTO project_budget VALUES('1',0.05)").run()
     await db
       .prepare("INSERT INTO project_usage VALUES('1',?,'astra','edit',100,40,300,590,0.05)")

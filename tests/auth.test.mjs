@@ -11,12 +11,19 @@ test('Worker Access JWT, origin and isolation', async () => {
     iss = 'https://demo.cloudflareaccess.com'
   const mf = new Miniflare({
     modules: true,
-    script: readFileSync('dist/worker.js', 'utf8').replace(
-      /(\w+) as default};\s*$/,
-      (_, worker) =>
-        worker +
-        ' as originalWorker};' +
-        `export default {fetch(req,env,ctx){
+    script: readFileSync('dist/worker.js', 'utf8')
+      .replace(
+        'async alarm(){',
+        `async alarm(){
+      this.env.AI={run:async(model,q)=>q.questions?{answers:{tests:0.99,performance:0.9},usage:{input_tokens:10}}:{response:'Mock answer',usage:{input_tokens:12,output_tokens:2}}}
+    `,
+      )
+      .replace(
+        /(\w+) as default};\s*$/,
+        (_, worker) =>
+          worker +
+          ' as originalWorker};' +
+          `export default {fetch(req,env,ctx){
       env.AI={run:async()=>({answers:{level:'hard'},usage:{input_tokens:12}}),
        gateway:()=>({run:async ({provider,headers,query})=>{
        if(query.max_tokens===512 || query.max_output_tokens===512){
@@ -33,7 +40,7 @@ test('Worker Access JWT, origin and isolation', async () => {
       }})}
       return ${worker}.fetch(req,env,ctx)
     }}`,
-    ),
+      ),
     compatibilityDate: '2026-07-01',
     bindings: {
       VAULT: Buffer.alloc(32, 77).toString('base64'),
@@ -69,7 +76,14 @@ test('Worker Access JWT, origin and isolation', async () => {
       return { 'CF-Access-Jwt-Assertion': jwt }
     }
     let owner = await headers()
-    for (const path of ['/api/center', '/api/finance', '/manifest.webmanifest', '/sw.js', '/icon.svg']) {
+    for (const path of [
+      '/api/queue',
+      '/api/center',
+      '/api/finance',
+      '/manifest.webmanifest',
+      '/sw.js',
+      '/icon.svg',
+    ]) {
       assert.equal((await mf.dispatchFetch(domain + path)).status, 403)
       assert.equal((await mf.dispatchFetch(domain + path, { headers: owner })).status, 200)
     }
@@ -90,7 +104,7 @@ test('Worker Access JWT, origin and isolation', async () => {
       403,
     )
     let status = await mf.dispatchFetch(domain + '/api/status', { headers: owner })
-    assert.deepEqual((await status.json()).models, ['workers','glm','granite','auto', 'gemma'])
+    assert.deepEqual((await status.json()).models, ['workers', 'glm', 'granite', 'auto', 'gemma'])
     const keyRequest = (model, value, origin = domain) =>
       mf.dispatchFetch(domain + '/api/keys', {
         method: 'POST',
@@ -189,6 +203,54 @@ test('Worker Access JWT, origin and isolation', async () => {
       body: JSON.stringify({ files: { '.env': 'foo' }, cmd: 'ls' }),
     })
     assert.equal(resp.status, 400)
+    await db
+      .prepare(
+        "INSERT INTO projects(id,repo,branch,private,archived) VALUES('11','sycu8/demo','main',0,0)",
+      )
+      .run()
+    // Expire the simulated provider cooldown before the independent concurrency test.
+    await db.prepare("DELETE FROM settings WHERE key='queue:cooldown'").run()
+    const submit = async (task, model = 'workers') => {
+      const r = await mf.dispatchFetch(domain + '/api/run', {
+        method: 'POST',
+        headers: { ...owner, 'x-orange': '1', origin: domain, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          project: '11',
+          repo: 'sycu8/demo',
+          mode: 'ask',
+          model,
+          test: '',
+          history: '',
+          task,
+          files: { 'a.js': 'let i=1' },
+          focus: 'a.js',
+        }),
+      })
+      assert.equal(r.status, 200)
+      return (await r.json()).id
+    }
+    const ids = await Promise.all(Array.from({ length: 10 }, (_, i) => submit('Task ' + i)))
+    assert.equal(new Set(ids).size, 10)
+    const group = await submit('Improve throughput', 'orchestrator')
+    for (let i = 0; i < 200; i++) {
+      const rows = (await db.prepare("SELECT state FROM jobs WHERE scope='project:11'").all()).results
+      if (rows.every((r) => r.state === 'done' || r.state === 'error')) break
+      await new Promise((resolve) => setTimeout(resolve, 100))
+    }
+    const jobs = await (await mf.dispatchFetch(domain + '/api/queue', { headers: owner })).json()
+    assert.equal(jobs.length, 11)
+    const combined = JSON.parse(
+      await db.prepare('SELECT result FROM jobs WHERE id=?').bind(group).first('result'),
+    )
+    assert.match(combined.route, /Clef 2.*2\/2.*synthesized/)
+    assert.ok(
+      jobs.every((j) => j.state === 'done' && !j.request && !j.result),
+      JSON.stringify(jobs),
+    )
+    const finance = await (await mf.dispatchFetch(domain + '/api/finance', { headers: owner })).json()
+    assert.equal(finance.history[0].repo, 'sycu8/demo')
+    assert.equal(finance.history[0].i, 156)
+    assert.equal(finance.history[0].o, 26)
   } finally {
     await mf.dispose()
   }
