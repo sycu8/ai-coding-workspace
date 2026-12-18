@@ -44,7 +44,7 @@ export function center(ctx, initial = 'home') {
     test: ['Tests', 'Create tests and fix bugs'],
     queue: ['Queue', 'Schedule reviews and track commits'],
     inbox: ['Notifications', 'Health, push and Telegram'],
-    cost: ['Costs', 'Forecasts and model ratings'],
+    cost: ['Costs', 'Workers AI savings and forecasts'],
     cloud: ['Cloudflare', 'Infrastructure and billing'],
     docs: ['Documents', 'PDF, Excel, Figma and voice'],
     memory: ['Cache and MCP', 'Reuse answers and connect tools'],
@@ -95,6 +95,97 @@ export function center(ctx, initial = 'home') {
     add(el, 'b', title)
     if (desc) add(el, 'p', desc)
     return el
+  }
+  function savings(box, data) {
+    const card = panel(
+      box,
+      'Workers AI savings',
+      'Estimated difference for the same number of text tokens.',
+    )
+    const controls = add(card, 'div', '', 'costControls')
+    function choice(title, options) {
+      const label = add(controls, 'label', title)
+      const select = add(label, 'select')
+      for (const [value, name] of Object.entries(options)) select.add(new Option(name, value))
+      select.onchange = render
+      return select
+    }
+    const period = choice('Usage', {
+      daily: 'Workspace · 24 hours',
+      monthly: 'All projects · Month to date (VN)',
+    })
+    const names = { grok: 'Grok 4.7', astra: 'GPT-6.3 Astra' }
+    const baseline = choice('Compare with', names)
+    const result = add(card, 'div', '', 'costResult')
+    result.setAttribute('aria-live', 'polite')
+    const labels = { glm: 'GLM 4.7 Flash', granite: 'Granite 4.0 H Micro', gemma: 'Gemma 4 26B A4B' }
+    const money = (value) => (value > 0 && value < 0.00001 ? '<$0.00001' : usd(value))
+    const count = (n) => n.toLocaleString('en-US')
+    function render() {
+      result.replaceChildren()
+      const rows = data[period.value]
+      const [input, output] = data.rates[baseline.value]
+      const compare = (row) => (row.i * input + row.o * output) / 1e6
+      const sum = (key) => rows.reduce((total, row) => total + row[key], 0)
+      const spent = sum('spent'),
+        reference = compare({ i: sum('i'), o: sum('o') })
+      const delta = reference - spent
+      if (!reference)
+        add(
+          result,
+          'p',
+          'No priced text calls yet. Run a Workers AI chat or coding task to see an estimate.',
+        )
+      else {
+        const headline = add(
+          result,
+          'strong',
+          money(Math.abs(delta)) +
+            (delta < 0 ? ' extra' : ' saved') +
+            ' · ' +
+            ((100 * Math.abs(delta)) / reference).toFixed(1) +
+            '%',
+        )
+        if (delta < 0) headline.className = 'over'
+        for (const [name, value] of [
+          ['Workers AI', spent],
+          [names[baseline.value], reference],
+        ]) {
+          add(result, 'div', name + ' · ' + money(value))
+          const bar = add(result, 'progress')
+          bar.setAttribute('aria-label', name + ' cost')
+          bar.max = Math.max(spent, reference)
+          bar.value = value
+        }
+        add(
+          result,
+          'p',
+          count(sum('n')) +
+            ' calls · ' +
+            count(sum('i')) +
+            ' input / ' +
+            count(sum('o')) +
+            ' output tokens',
+        )
+        for (const row of rows.filter((r) => r.n)) {
+          const line = add(result, 'div', '', 'costLine')
+          add(line, 'span', labels[row.model] + ' · ' + count(row.n))
+          add(line, 'b', money(row.spent) + ' vs ' + money(compare(row)))
+        }
+      }
+      if (sum('skipped'))
+        add(result, 'p', count(sum('skipped')) + ' calls excluded for incomplete cost or token data.')
+      add(
+        result,
+        'p',
+        'Reference rates per million tokens · $' +
+          input +
+          ' input / $' +
+          output +
+          ' output. Estimates exclude caching discounts, free allowances, routing, media and infrastructure. Actual invoices may differ.',
+      )
+    }
+    render()
   }
   async function external(path, key, header, body = {}) {
     const token = key.value.trim()
@@ -154,7 +245,11 @@ export function center(ctx, initial = 'home') {
           s.paths.length + ' files · ' + Object.keys(s.files).length + ' open',
           g.folders.map((x) => x.join(' × ')).join('   ·   '),
         )
-        add(f, 'p', 'Only static imports from loaded files are analyzed. Dynamic imports and aliases may be missing.')
+        add(
+          f,
+          'p',
+          'Only static imports from loaded files are analyzed. Dynamic imports and aliases may be missing.',
+        )
         if (s.repo)
           button(f, 'Read 8 more files', async () => {
             const paths = s.paths
@@ -384,8 +479,7 @@ export function center(ctx, initial = 'home') {
         'Install the app on your home screen if required. Push sends an update signal.',
       )
       async function register(clear) {
-        if (!navigator.serviceWorker || !window.PushManager)
-          throw Error('Web Push unavailable.')
+        if (!navigator.serviceWorker || !window.PushManager) throw Error('Web Push unavailable.')
         if (!clear && (await Notification.requestPermission()) !== 'granted')
           throw Error('Notifications permission missing.')
         await navigator.serviceWorker.register('/sw.js')
@@ -454,9 +548,10 @@ export function center(ctx, initial = 'home') {
     }
     if (id === 'cost') {
       const d = await api('finance')
+      if (d.savings) savings(box, d.savings)
       const a = panel(
         box,
-        'Monthly AI costs · Vietnam time',
+        'Monthly project costs · Vietnam time',
         d.stats.priced +
           '/' +
           d.stats.n +
@@ -470,11 +565,7 @@ export function center(ctx, initial = 'home') {
           m.model + ' · ' + usd(m.spent),
           m.n + ' calls · ' + m.ms + ' ms · ' + (m.quality ? m.quality + '/5' : 'No ratings'),
         )
-      add(
-        box,
-        'p',
-        'Background jobs · 24 hours · Estimates may omit incomplete steps.',
-      )
+      add(box, 'p', 'Background jobs · 24 hours · Estimates may omit incomplete steps.')
       for (const item of d.tasks) {
         const row = panel(
           box,

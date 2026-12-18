@@ -13,6 +13,21 @@ with sync_playwright() as pl:
   p.click('[data-act=center]')
   assert p.locator('#hub [data-section]').count()==9
   assert p.evaluate("document.querySelector('#popup').scrollWidth <= document.querySelector('#popup').clientWidth+1")
+  finance={'stats':{'n':0,'priced':0,'spent':None},'models':[],'tasks':[],'savings':{'rates':{'grok':[2,6],'astra':[8,40]},'daily':[{'model':'glm','i':1000,'o':500,'n':1,'skipped':2,'spent':0.00026}],'monthly':[]}}
+  p.route('**/api/finance',lambda r:r.fulfill(json=finance))
+  p.click('[data-section=cost]')
+  result=p.locator('.costResult')
+  assert '$0.00474 saved · 94.8%' in result.inner_text() and '2 calls excluded' in result.inner_text()
+  p.select_option('.costControls label:last-child select','astra')
+  assert '$0.02774 saved' in result.inner_text()
+  assert p.evaluate("document.querySelector('#popup').scrollWidth <= document.querySelector('#popup').clientWidth+1")
+  p.select_option('.costControls label:first-child select','monthly')
+  assert 'No priced text calls' in result.inner_text() and not result.locator('progress').count()
+  p.click('#crumb button')
+  finance['savings']['daily'][0]['spent']=0.006
+  p.click('[data-section=cost]')
+  assert '$0.00100 extra' in result.inner_text()
+  p.click('#crumb button')
   p.click('[data-section=map]')
   assert 'Internal dependencies' in p.inner_text('#hub')
   p.click('#crumb button')

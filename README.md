@@ -58,6 +58,12 @@ Each GitHub repository gets its own project. Pick a file and try a focused reque
 
 These are routing defaults, not benchmark results. Use the [cost estimator](https://workspace.orangecloud.vn/#cost) for list-price estimates. Image tokens, reasoning, retries and additional agent steps affect total usage. Check [Cloudflare rates](https://developers.cloudflare.com/workers-ai/platform/pricing/) and the model cards for current pricing. Review OCR output against the original, especially for numbers and tables.
 
+## Workers AI savings
+
+Open **Control center → Costs** in the private workspace. Compare the last 24 hours across the workspace or this month's project calls in Vietnam time. These periods overlap. Switch between Grok 4.7 and GPT-6.3 Astra without sending prompts or making any model requests.
+
+The estimate subtracts recorded Workers AI text costs from the cost of the same input and output token counts at the selected uncached rates in [core.ts](src/core.ts). It skips incomplete records and excludes media, routing, embeddings, infrastructure and free allowances. Different models may produce different token counts and quality. Use this comparison for planning, not invoice reconciliation.
+
 ## Mobile
 
 | Task composer | Live preview | Control Center |

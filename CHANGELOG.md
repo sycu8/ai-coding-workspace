@@ -1,4 +1,6 @@
-# 1.1.0 beta
+# Orange Code v1.1.0
+
+- Private Workers AI savings dashboard with 24-hour workspace and month-to-date project views, model breakdowns and switchable Grok and GPT comparisons. Estimates use existing usage records and require no extra inference.
 
 - Agent mode pairs GPT-6.3 Astra planning with Grok 4.7 edits when both keys are configured. Workers AI remains available independently.
 - English interface, sample project and onboarding guide.

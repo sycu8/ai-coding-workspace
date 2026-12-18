@@ -1,3 +1,4 @@
+import { comparisonRates } from './core'
 import { ratings, answers, put } from './records'
 import { secretPattern } from './projects'
 import { month } from './monitor'
@@ -29,10 +30,29 @@ export async function selectModel(db: D1Database, keys: string[], fallback: stri
   const score = (r: any) => r.ms / 1000 + 100 * r.price + (5 - (r.quality ?? 3)) * 2
   return all.sort((a, b) => score(a) - score(b))[0].model
 }
+
+// These windows overlap. Never combine their totals.
+function generationCosts(db: D1Database, table: 'telemetry' | 'project_usage', since: number) {
+  return db
+    .prepare(
+      `WITH calls AS (
+    SELECT model,input,output,cost,
+      CASE WHEN cost>=0 AND input>=0 AND output>=0 AND input+output>0 THEN 1 ELSE 0 END valid
+    FROM ${table} WHERE created>=? AND model IN ('glm','granite','gemma')
+      AND mode IN ('ask','plan','edit','review')
+  ) SELECT model, SUM(valid) n, COUNT(*)-SUM(valid) skipped,
+    SUM(CASE WHEN valid THEN input ELSE 0 END) i,
+    SUM(CASE WHEN valid THEN output ELSE 0 END) o,
+    SUM(CASE WHEN valid THEN cost ELSE 0 END) spent
+    FROM calls GROUP BY model ORDER BY model`,
+    )
+    .bind(since)
+}
+
 export async function finance(db: D1Database) {
   const now = new Date(Date.now() + 25200000),
     days = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 0)).getUTCDate()
-  const [usage, models, tasks] = await db.batch([
+  const [usage, models, tasks, daily, monthly] = await db.batch([
     db
       .prepare(
         'SELECT COUNT(*) n,COUNT(cost) priced,SUM(cost) spent,SUM(input) i,SUM(output) o FROM project_usage WHERE created>=?',
@@ -48,10 +68,13 @@ export async function finance(db: D1Database) {
         `SELECT j.id,p.repo,j.model,j.cost,j.state,j.created,e.rating FROM jobs j JOIN projects p ON j.scope='project:'||p.id LEFT JOIN ${ratings} e ON e.job=j.id WHERE j.created>? ORDER BY j.created DESC LIMIT 40`,
       )
       .bind(Date.now() - 86400000),
+    generationCosts(db, 'telemetry', Date.now() - 86400000),
+    generationCosts(db, 'project_usage', month()),
   ])
   const stats: any = usage.results[0]
   return {
     stats,
+    savings: { daily: daily.results, monthly: monthly.results, rates: comparisonRates },
     models: models.results,
     tasks: tasks.results,
     forecast: stats.spent == null ? null : (stats.spent * days) / now.getUTCDate(),

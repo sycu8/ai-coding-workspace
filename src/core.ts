@@ -77,6 +77,7 @@ export function apply(files: Files, edits: { path: string; before: string; after
   }
   return clean(next)
 }
+export const comparisonRates = { grok: [2, 6], astra: [8, 40] } as const
 export function price(model: string, usage: any) {
   let input = Number(usage?.input_tokens ?? usage?.prompt_tokens),
     output = model === 'clef' ? 0 : Number(usage?.output_tokens ?? usage?.completion_tokens)
@@ -91,8 +92,7 @@ export function price(model: string, usage: any) {
     {
       clef: [0.24, 0],
       ...rates,
-      grok: [2, 6],
-      astra: [8, 40],
+      ...comparisonRates,
     } as any
   )[model]
   const cached = Math.min(

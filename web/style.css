@@ -1306,3 +1306,37 @@ pre {
     font-size: 14px;
   }
 }
+.costControls, .costLine {
+  display: flex;
+  gap: 8px 16px;
+  flex-wrap: wrap;
+}
+.costControls label {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+.costResult {
+  font-variant-numeric: tabular-nums;
+  margin-top: 12px;
+}
+.costResult strong {
+  color: #167052;
+}
+.costResult strong.over {
+  color: #af4116;
+}
+.costResult progress {
+  display: block;
+  width: 100%;
+  accent-color: #167052;
+  height: 12px;
+  margin: 4px 0 10px;
+}
+.costResult progress + div + progress {
+  accent-color: #788295;
+}
+.costLine {
+  justify-content: space-between;
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+}

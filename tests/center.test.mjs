@@ -189,3 +189,32 @@ test('PR rejects moved commits, missing approval, failed checks and drafts', asy
     global.fetch = orig
   }
 })
+
+test('Savings keep workspace and project windows separate and skip media and incomplete usage', () =>
+  run(async (db) => {
+    assert.deepEqual((await lib.finance(db)).savings.daily, [])
+    const now = Date.now()
+    for (const [time, model, mode, input, output, cost] of [
+      [now, 'glm', 'edit', 1000, 500, 0.0002605],
+      [now, 'glm', 'ask', 100, null, 0.01],
+      [now, 'glm', 'plan', 10, 50, null],
+      [now, 'glm', 'review', 0, 0, 0],
+      [now, 'gemma', 'media', 100, 20, 1],
+      [now, 'astra', 'ask', 100, 20, 1],
+      [now - 86400001, 'granite', 'ask', 2, 3, 0.0001],
+    ])
+      await db
+        .prepare("INSERT INTO telemetry VALUES(?,?,?,'auto',?,?,1,2,?)")
+        .bind(time, model, mode, input, output, cost)
+        .run()
+    await db
+      .prepare(
+        "INSERT INTO project_usage VALUES('1',?,'gemma','review',500,100,1,2,0.00008),('1',0,'glm','edit',1,1,1,2,1)",
+      )
+      .bind(now)
+      .run()
+    const { daily, monthly, rates } = (await lib.finance(db)).savings
+    assert.deepEqual(daily, [{ model: 'glm', n: 1, skipped: 3, i: 1000, o: 500, spent: 0.0002605 }])
+    assert.deepEqual(monthly, [{ model: 'gemma', n: 1, skipped: 0, i: 500, o: 100, spent: 0.00008 }])
+    assert.deepEqual(rates, { grok: [2, 6], astra: [8, 40] })
+  }))
