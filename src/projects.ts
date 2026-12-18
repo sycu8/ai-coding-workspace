@@ -116,7 +116,10 @@ export async function enrich(db: D1Database, b: any) {
         .match(/[\p{L}\d_.-]{4,}/gu) || [],
     ),
   ].slice(0, 16)
-  const past = await events(db, p.id, 60)
+  const shared = ['orchestrator', 'crew'].includes(b.model)
+  const past = (await events(db, p.id, 60)).filter(
+    (r) => !shared || (b.sha && r.sha === b.sha && !secretPattern.test(r.task + r.answer)),
+  )
   const score = (r: (typeof past)[number]) =>
     words.filter((w) => (r.task + ' ' + r.answer).toLowerCase().includes(w)).length
   b.memory = {

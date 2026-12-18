@@ -5,7 +5,18 @@ import { readFileSync } from 'node:fs'
 import { Miniflare } from 'miniflare'
 const src = await build({
   stdin: {
-    contents: ['orchestrator', 'monitor', 'automation', 'records', 'intelligence', 'connect', 'github']
+    contents: [
+      'studio',
+      'projects',
+      'crew',
+      'orchestrator',
+      'monitor',
+      'automation',
+      'records',
+      'intelligence',
+      'connect',
+      'github',
+    ]
       .map((x) => 'export * from "./src/' + x + '"')
       .join('\n'),
     resolveDir: process.cwd(),
@@ -331,4 +342,113 @@ test('Invalid decisions stay local, failed specialists are marked, cancellation 
       /Stopped/,
     )
     assert.equal(calls, 0)
+  }))
+
+test('One project and commit scoped D1 and Vectorize retrieval feeds all specialists', () =>
+  run(async (db) => {
+    const brief = {
+      ...(await startGroup(db)),
+      sha,
+      model: 'crew',
+      mode: 'edit',
+      files: { 'index.ts': 'source', 'index.test.ts': 'tests' },
+    }
+    await lib.remember(db, { ...brief, sha: 'b'.repeat(40) }, 'stale', 'Workers AI', 'different')
+    await lib.remember(db, brief, 'correct', 'Workers AI', 'matching')
+    let vectors = [],
+      queries = 0
+    const e = {
+      DB: db,
+      AI: { run: async (m, b) => ({ data: b.text.map(() => Array(1024).fill(0.1)) }) },
+      MEMORY: {
+        upsert: async (rows) => (vectors = rows),
+        query: async (q, opts) => {
+          assert.equal(opts.namespace, 'p1')
+          queries++
+          return { matches: vectors }
+        },
+      },
+    }
+    await lib.indexProject(
+      e,
+      { id: '1', repo: brief.repo, sha, files: { 'other.ts': 'extra context' } },
+      async () => {},
+    )
+    await lib.enrich(db, brief)
+    await lib.recall(e, brief, async () => {})
+    const result = await lib.orchestrate(
+      db,
+      'group',
+      brief,
+      async () => ({ answers: { implementation: 1, tests: 1 }, cost: 0 }),
+      async (input) => {
+        assert.doesNotMatch(JSON.stringify(input.memory), /stale/)
+        assert.match(JSON.stringify(input.memory), /correct/)
+        assert.match(JSON.stringify(input.memory), /extra context/)
+        if (input.mode === 'ask') return { model: 'glm', summary: 'Overview', cost: 0 }
+        const paths = Object.keys(input.files)
+        assert.equal(paths.length, 1)
+        const live = JSON.parse(
+          await db.prepare("SELECT result FROM jobs WHERE id='group'").first('result'),
+        )
+        assert.equal(live.agents.length, 2)
+        assert.equal(live.slots, 2)
+        return {
+          model: 'glm',
+          summary: 'Change',
+          cost: 0.01,
+          usage: { prompt_tokens: 14, completion_tokens: 4 },
+          updated: { [paths[0]]: 'new' },
+        }
+      },
+    )
+    assert.equal(queries, 1)
+    assert.deepEqual(result.updated, { 'index.ts': 'new', 'index.test.ts': 'new' })
+    assert.equal(
+      result.agents.every((a) => a.state === 'done' && a.input === 14 && a.output === 4),
+      true,
+    )
+    assert.equal(result.shared.history, 1)
+    assert.equal(result.shared.vectors, 2)
+    assert.equal(result.patches.length, 2)
+  }))
+test('Team memory bounds retained vectors, rejects secrets and isolates commits without manual indexing', () =>
+  run(async (db) => {
+    let vectors = [],
+      embeds = 0
+    const env = {
+      DB: db,
+      AI: {
+        run: async () => {
+          embeds++
+          return { data: [Array(1024).fill(0.2)] }
+        },
+      },
+      MEMORY: {
+        upsert: async (rows) => vectors.push(...rows),
+        deleteByIds: async (ids) => (vectors = vectors.filter((v) => !ids.includes(v.id))),
+        query: async () => ({ matches: vectors }),
+      },
+    }
+    const brief = {
+      project: '1',
+      repo: 'sycu8/demo',
+      task: 'Review',
+      sha,
+      files: {},
+      memory: { history: [] },
+    }
+    const meter = async () => {}
+    for (let i = 0; i < 9; i++)
+      assert.equal(await lib.saveTeamMemory(env, brief, 'Result ' + i, meter), true)
+    assert.equal(vectors.length, 8)
+    assert.equal(await lib.saveTeamMemory(env, brief, 'Result 8', meter), true)
+    assert.equal(await lib.saveTeamMemory(env, brief, 'sk-' + 'a'.repeat(40), meter), false)
+    await lib.recall(env, { ...brief, sha: 'b'.repeat(40) }, meter)
+    assert.equal(embeds, 9)
+    await lib.recall(env, brief, meter)
+    assert.equal(brief.memory.related.length, 2)
+    assert.equal(embeds, 10)
+    await lib.indexProject(env, { id: '1', clear: true }, meter)
+    assert.equal(vectors.length, 0)
   }))

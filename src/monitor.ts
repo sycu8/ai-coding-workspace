@@ -65,7 +65,7 @@ export async function throttle(db: D1Database) {
 export async function reserve(db: D1Database, id: string, requested: number, stage: string) {
   const row = await db
     .prepare(
-      `UPDATE jobs AS j SET result=json_object('stage',?4,'slots',MAX(1,MIN(?5,${freeSlots})))
+      `UPDATE jobs AS j SET result=json_set(COALESCE(result,'{}'),'$.stage',?4,'$.slots',MAX(1,MIN(?5,${freeSlots})))
  WHERE id=?2 AND state='running' RETURNING json_extract(result,'$.slots') slots`,
     )
     .bind(Date.now(), id, month(), stage, requested)

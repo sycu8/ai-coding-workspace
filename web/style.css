@@ -1374,3 +1374,57 @@ pre {
 .agentList pre {
   white-space: pre-wrap;
 }
+.agentStats {
+  margin: 12px 0;
+  font-variant-numeric: tabular-nums;
+}
+.agentStats small,
+.agentStats progress,
+.agentList a {
+  display: block;
+  margin: 5px 0;
+}
+.agentStats progress {
+  width: 100%;
+  accent-color: #167052;
+}
+.agentMetric {
+  border-top: 1px solid var(--line);
+  padding: 8px 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 3px 8px;
+}
+.agentMetric small {
+  grid-column: 1/-1;
+  margin: 0;
+}
+.agentMetric span {
+  color: #17664e;
+  font-size: 12px;
+}
+.crewSettings input[type='text'] {
+  width: 100%;
+  min-width: 0;
+}
+.agentTotals {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(115px, 1fr));
+  gap: 8px;
+  margin: 12px 0;
+}
+.agentTotals div {
+  background: var(--light);
+  padding: 10px;
+  border-radius: 10px;
+  overflow-wrap: anywhere;
+}
+.agentTotals b {
+  display: block;
+  margin-top: 5px;
+  font-size: 16px;
+}
+.agentTotals small,
+.agentTotals + small {
+  color: #5e615c;
+}

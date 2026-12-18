@@ -2,6 +2,7 @@ import { checkBudget, reserve, throttle } from './monitor'
 import { quota } from './routing'
 import { secretPattern } from './projects'
 
+import { allocate, combine, type Patch } from './crew'
 const roles = [
   ['architecture', 'Map components and propose a design with tradeoffs', 'astra'],
   ['implementation', 'Propose concrete changes in the relevant files', 'grok'],
@@ -40,7 +41,20 @@ export async function orchestrate(
   decide: (schema: typeof questions) => Promise<any>,
   run: (input: any) => Promise<any>,
 ) {
+  const coding = b.model === 'crew'
+  const patches: Patch[] = []
+  const memory =
+    b.memory?.repo === b.repo && b.sha && b.memory?.commit === b.sha
+      ? {
+          repo: b.repo,
+          commit: b.sha,
+          notes: b.memory.notes?.slice(0, 600),
+          history: b.memory.history.slice(0, 1),
+          related: b.memory.related?.slice(0, 2),
+        }
+      : undefined
   const base = {
+    memory,
     project: b.project,
     repo: b.repo,
     sha: b.sha,
@@ -61,6 +75,31 @@ export async function orchestrate(
   let selected = split(decision?.answers)
   const fallback = !selected.length
   if (fallback) selected = [roles[1]]
+  if (coding && !selected.some((x) => x[0] === 'implementation')) selected.unshift(roles[1])
+  const parts = allocate(
+    b.files || {},
+    selected.map((x) => x[0]),
+  )
+  const agents = selected.map(([role, action]) => ({
+    role,
+    action,
+    state: 'queued',
+    model: '',
+    input: null as number | null,
+    output: null as number | null,
+    cost: null as number | null,
+  }))
+  const shared = { history: memory?.history.length || 0, vectors: memory?.related?.length || 0 }
+  async function progress() {
+    const r = await db
+      .prepare(
+        `UPDATE jobs SET result=json_set(result,'$.agents',json(?),'$.shared',json(?)) WHERE id=? AND state='running'`,
+      )
+      .bind(JSON.stringify(agents), JSON.stringify(shared), id)
+      .run()
+    if (!r.meta.changes) throw Error('Stopped.')
+  }
+  await progress()
   const keys = (
     await db
       .prepare("SELECT key FROM settings WHERE key IN ('key-astra','key-grok')")
@@ -81,16 +120,58 @@ export async function orchestrate(
       break
     }
     const wave = selected.slice(start, start + slots)
+    for (const [i, [, , preferred]] of wave.entries()) {
+      agents[start + i].state = 'running'
+      agents[start + i].model = !fallback && !saving && keys.includes(preferred) ? preferred : 'workers'
+    }
+    await progress()
     const results = await Promise.allSettled(
-      wave.map(async ([role, action, preferred]) => {
-        const model = !fallback && !saving && keys.includes(preferred) ? preferred : 'workers'
-        const result = await run({
-          ...base,
-          model,
-          task: action + '. Stay within this role. Brief: ' + b.task,
-        })
-        if (!result.summary?.trim() || secretPattern.test(result.summary)) throw Error('Invalid finding')
-        return { role, model: result.model, summary: result.summary.slice(0, 3500), cost: result.cost }
+      wave.map(async ([role, action], i) => {
+        const agent = agents[start + i]
+        const model = agent.model
+        const assigned = parts[start + i]
+        const edits = coding && Object.keys(assigned).length > 0
+        try {
+          const result = await run({
+            ...base,
+            plan: specialists.length
+              ? JSON.stringify(
+                  specialists
+                    .filter((s) => s.model !== 'unavailable')
+                    .slice(-3)
+                    .map((s) => [s.role, s.summary.slice(0, 240)]),
+                )
+              : undefined,
+            model,
+            mode: edits ? 'edit' : 'ask',
+            files: edits ? assigned : base.files,
+            focus: edits ? Object.keys(assigned)[0] : base.focus,
+            task:
+              (edits ? 'Implement the requested changes only in your assigned files. ' : '') +
+              action +
+              '. Stay within this role. Brief: ' +
+              b.task,
+          })
+          if (!result.summary?.trim() || secretPattern.test(result.summary))
+            throw Error('Invalid finding')
+          if (edits) {
+            combine(assigned, [{ role, changes: result.updated }])
+            patches.push({ role, changes: result.updated })
+          }
+          Object.assign(agent, {
+            state: 'done',
+            model: result.model,
+            input: result.usage?.input_tokens ?? result.usage?.prompt_tokens ?? null,
+            output: result.usage?.output_tokens ?? result.usage?.completion_tokens ?? null,
+            cost: result.cost ?? null,
+          })
+          return { role, model: result.model, summary: result.summary.slice(0, 3500), cost: result.cost }
+        } catch (error) {
+          agent.state = 'error'
+          throw error
+        } finally {
+          await progress()
+        }
       }),
     )
     results.forEach((r, i) => {
@@ -106,6 +187,7 @@ export async function orchestrate(
       }
     })
   }
+  for (const agent of agents) if (agent.state === 'queued') agent.state = 'skipped'
   const usable = specialists.filter((x) => x.model !== 'unavailable')
   if (!usable.length) throw Error('No specialist completed. Check budgets and provider limits.')
   await reserve(db, id, 1, 'Workers AI · synthesis')
@@ -147,8 +229,12 @@ export async function orchestrate(
     summary: (partial ? 'Partial results. Review the individual findings.\n\n' : '') + summary,
     route,
     specialists,
-    model: 'orchestrator',
-    updated: {},
+    model: coding ? 'crew' : 'orchestrator',
+    agents,
+    shared,
+    partial,
+    patches,
+    updated: combine(b.files || {}, patches),
     usage: null,
     cost: costs.every(Number.isFinite) ? costs.reduce((a, n) => a + n, 0) : null,
   }
