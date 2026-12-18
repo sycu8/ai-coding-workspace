@@ -18,7 +18,7 @@ test('Specialists share one brief without publishing and fall back to Workers AI
     ['edit', 'edit'],
   )
   assert.throws(() => assignment('A\nB', 'team', []))
-  assert.throws(() => assignment('a\n'.repeat(9), 'read', []))
+  assert.throws(() => assignment('a\n'.repeat(11), 'read', []))
   assert.equal(historyStart(Date.parse('2026-12-31T17:00:00Z')), Date.parse('2026-01-31T17:00:00Z'))
 })
 test('Concurrent D1 claims serialize edits, allow parallel reads and enforce both limits', async () => {
@@ -40,6 +40,10 @@ test('Concurrent D1 claims serialize edits, allow parallel reads and enforce bot
     assert.equal(await claim('b'), null)
     const race = await Promise.all(['a', 'a', 'd', 'c'].map(claim))
     assert.equal(race.filter(Boolean).length, 3)
+    for (let i = 0; i < 7; i++) {
+      await add('p' + i, 'x', 'ask')
+      assert.ok(await claim('p' + i))
+    }
     assert.equal(await claim('e'), null)
     await db.prepare("UPDATE jobs SET state='done' WHERE id='d'").run()
     assert.equal(await claim('b'), null)
@@ -49,7 +53,7 @@ test('Concurrent D1 claims serialize edits, allow parallel reads and enforce bot
     await db.prepare("UPDATE jobs SET state='cancelled',request=NULL WHERE id='a'").run()
     assert.equal(await claim('a'), null)
     assert.ok(await claim('b'))
-    for (let i = 0; i < 21; i++) await add('q' + i)
+    for (let i = 0; i < 14; i++) await add('q' + i)
     await assert.rejects(add('overflow'), /Queue full/)
   } finally {
     await mf.dispose()

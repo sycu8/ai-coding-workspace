@@ -42,6 +42,11 @@ with sync_playwright() as pl:
         page.get_by_text('View result').click()
         page.get_by_text('Proposal ready',exact=False).first.wait_for()
         assert page.evaluate("document.querySelector('#popup').scrollWidth <= document.querySelector('#popup').clientWidth+1")
+        page.locator('#hub select').first.select_option('orchestrator')
+        page.locator('#hub textarea').first.fill('Review costs\nCheck throughput')
+        page.get_by_text('Queue tasks',exact=True).click()
+        page.get_by_text('1 of 1 accepted').wait_for()
+        assert len(jobs)==4 and jobs[-1]['model']=='orchestrator'
         assert not errors,errors
         print(width,'PASS')
         page.close()

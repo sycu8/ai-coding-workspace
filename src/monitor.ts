@@ -42,21 +42,53 @@ export async function enqueue(db: D1Database, id: string, b: any) {
   if (!r.meta.changes) throw Error('Queue full. Wait for an agent to finish.')
 }
 
+// A coordinator occupies one slot while routing and summarizing. During
+// specialist work its reservation becomes the current wave size.
+const freeSlots = `MIN(
+  CASE WHEN COALESCE((SELECT CAST(value AS INTEGER) FROM settings WHERE key='queue:cooldown'),0)>?1 THEN 2 ELSE 10 END
+   - COALESCE((SELECT SUM(COALESCE(json_extract(result,'$.slots'),1)) FROM jobs
+       WHERE state IN ('running','stopping') AND id<>?2),0),
+  CASE WHEN EXISTS(SELECT 1 FROM project_budget b WHERE 'project:'||b.id=j.scope AND b.usd>0
+       AND (SELECT COALESCE(SUM(cost),0) FROM project_usage u WHERE u.id=b.id AND u.created>=?3)>=0.8*b.usd)
+       THEN 2 ELSE 10 END
+   - COALESCE((SELECT SUM(COALESCE(json_extract(peer.result,'$.slots'),1)) FROM jobs peer
+       WHERE peer.scope=j.scope AND peer.state IN ('running','stopping') AND peer.id<>?2),0)
+)`
+
+export async function throttle(db: D1Database) {
+  await db
+    .prepare("INSERT OR REPLACE INTO settings(key,value) VALUES('queue:cooldown',?)")
+    .bind(String(Date.now() + 60000))
+    .run()
+}
+
+export async function reserve(db: D1Database, id: string, requested: number, stage: string) {
+  const row = await db
+    .prepare(
+      `UPDATE jobs AS j SET result=json_object('stage',?4,'slots',MAX(1,MIN(?5,${freeSlots})))
+ WHERE id=?2 AND state='running' RETURNING json_extract(result,'$.slots') slots`,
+    )
+    .bind(Date.now(), id, month(), stage, requested)
+    .first<{ slots: number }>()
+  if (!row) throw Error('Stopped.')
+  return row.slots
+}
+
 // A single D1 statement arbitrates competing alarms. Readers use snapshots.
 // Within a project only the oldest edit can run, even if alarms arrive out of order.
 export async function claimJob(db: D1Database, id: string) {
   return db
     .prepare(
       `UPDATE jobs AS j SET state='running'
-    WHERE j.id=? AND j.state='queued' AND j.created>?
-    AND (SELECT COUNT(*) FROM jobs WHERE state IN ('running','stopping')) < 3
+    WHERE j.id=?2 AND j.state='queued' AND j.created>?1-86400000
+    AND ${freeSlots}>0
     AND (json_extract(j.request,'$.mode')='ask' OR NOT EXISTS (
       SELECT 1 FROM jobs k WHERE k.scope=j.scope AND k.id<>j.id
       AND k.state IN ('queued','running','stopping') AND COALESCE(json_extract(k.request,'$.mode'),'edit')<>'ask'
       AND (k.state IN ('running','stopping') OR k.rowid<j.rowid)
     )) RETURNING request`,
     )
-    .bind(id, Date.now() - 86400000)
+    .bind(Date.now(), id, month())
     .first<{ request: string }>()
 }
 

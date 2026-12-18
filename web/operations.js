@@ -78,12 +78,16 @@ export function trends(box, data, { add, panel, usd, ref }) {
 }
 
 export function assignment(text, mode, models) {
+  if (mode === 'orchestrator') {
+    if (!text.trim() || text.length > 4800) throw Error('Enter a brief of up to 4,800 characters.')
+    return [{ mode: 'ask', model: 'orchestrator', task: text.trim() }]
+  }
   const prompts = text
     .trim()
     .split(/\n/)
     .map((x) => x.trim())
     .filter(Boolean)
-  if (!prompts.length || prompts.length > 8) throw Error('Enter one to eight tasks.')
+  if (!prompts.length || prompts.length > 10) throw Error('Enter one to ten tasks.')
   if (mode === 'team' && prompts.length !== 1) throw Error('Use one brief for the three specialists.')
   const tasks =
     mode === 'team'
@@ -113,7 +117,7 @@ export function queue(box, ctx, { add, field, button, panel }) {
   const card = panel(
     box,
     'Parallel agents',
-    'Up to 3 active background jobs across projects. Edits in the same repository wait their turn. Each proposal uses the original open files. No automatic apply, PR, merge or deploy.',
+    'Up to 10 concurrent agents across projects. Edits in the same repository wait their turn. Each proposal uses the original open files. No automatic apply, PR, merge or deploy.',
   )
   const list = add(box, 'div', '', 'agentList')
   const status = add(card, 'p')
@@ -125,6 +129,9 @@ export function queue(box, ctx, { add, field, button, panel }) {
     loading = true
     try {
       const jobs = await api('queue')
+      const open = new Map(
+        Array.from(list.querySelectorAll('pre'), (el) => [el.dataset.job, el.textContent]),
+      )
       list.replaceChildren()
       const active = jobs.filter((j) => ['queued', 'running'].includes(j.state))
       add(
@@ -148,8 +155,9 @@ export function queue(box, ctx, { add, field, button, panel }) {
             await api('job', { id: job.id, cancel: true })
             await refresh()
           })
-        else if (['done', 'error'].includes(job.state))
-          button(row, 'View result', async (btn) => {
+        else if (['done', 'error'].includes(job.state)) {
+          if (open.has(job.id)) add(row, 'pre', open.get(job.id)).dataset.job = job.id
+          button(row, open.has(job.id) ? 'Hide result' : 'View result', async (btn) => {
             const old = row.querySelector('pre')
             if (old) {
               old.remove()
@@ -157,9 +165,22 @@ export function queue(box, ctx, { add, field, button, panel }) {
               return
             }
             const { result } = await api('job', { id: job.id })
-            add(row, 'pre', JSON.stringify(result, null, 2))
+            add(
+              row,
+              'pre',
+              result?.specialists
+                ? result.summary +
+                    '\n\n' +
+                    result.route +
+                    '\n\n' +
+                    result.specialists
+                      .map((x) => x.role + ' · ' + x.model + '\n' + x.summary)
+                      .join('\n\n')
+                : JSON.stringify(result, null, 2),
+            ).dataset.job = job.id
             btn.textContent = 'Hide result'
           })
+        }
       }
       if (active.length || jobs.some((j) => j.state === 'stopping'))
         timer = setTimeout(() => refresh().catch((e) => (status.textContent = e.message)), 5000)
@@ -171,11 +192,12 @@ export function queue(box, ctx, { add, field, button, panel }) {
   if (s.project) {
     const mode = picker(add, card, 'Assignment', [
       ['read', 'Workers AI · Read tasks in parallel'],
+      ['orchestrator', 'Agent Orchestrator · Clef 2'],
       ['team', 'Three specialists · One brief'],
       ['edit', 'Workers AI · Propose edits'],
       ['pair', 'GPT + Grok + Workers AI · Propose edits'],
     ])
-    const prompt = field(card, 'One task per line · Up to 8', 'textarea')
+    const prompt = field(card, 'One brief or up to 10 tasks, one per line', 'textarea')
     const note = add(card, 'p')
     mode.onchange = () => {
       note.textContent =
@@ -183,11 +205,13 @@ export function queue(box, ctx, { add, field, button, panel }) {
         ' · ' +
         Object.keys(s.files).length +
         ' open files. ' +
-        (mode.value === 'team'
-          ? 'Three independent analyses. Architect uses GPT, developer uses Grok and reviewer uses Workers AI. Missing keys fall back to Workers AI. External API charges may apply.'
-          : mode.value === 'pair'
-            ? 'Uses available provider keys. Each task can incur planning, edit and review costs.'
-            : 'Uses Workers AI. Usage charges may apply.')
+        (mode.value === 'orchestrator'
+          ? 'One brief. Clef 2 selects up to 10 specialists. GPT and Grok may receive code when configured. Workers AI combines findings. API charges may apply.'
+          : mode.value === 'team'
+            ? 'Three independent analyses. Architect uses GPT, developer uses Grok and reviewer uses Workers AI. Missing keys fall back to Workers AI. External API charges may apply.'
+            : mode.value === 'pair'
+              ? 'Uses available provider keys. Each task can incur planning, edit and review costs.'
+              : 'Uses Workers AI. Usage charges may apply.')
     }
     mode.onchange()
     button(

@@ -7,7 +7,16 @@ import { icon, manifest, sw } from './mobile'
 import { pushSetup, alert, monitor, tick, plan } from './automation'
 import { fleet } from './fleet'
 import { analyze, indexProject, recall, vectorStatus } from './studio'
-import { listProjects, overview, checkBudget, enqueue, claimJob, historyStart } from './monitor'
+import { orchestrate } from './orchestrator'
+import {
+  throttle,
+  listProjects,
+  overview,
+  checkBudget,
+  enqueue,
+  claimJob,
+  historyStart,
+} from './monitor'
 import { project, sync, events, enrich, remember, secretPattern } from './projects'
 import { measure, prompt, runKey } from './benchmark'
 import { validate, ddl } from './schema'
@@ -300,65 +309,69 @@ async function generate(e: Env, b: any, stream = false): Promise<any> {
           : chain(model, keys).filter(
               (m) => !b.blocked?.includes(m) && (mode !== 'design' || m !== 'gemma'),
             )
-    await retry(order, async (candidate) => {
-      model = candidate
-      attempts.push(model)
-      route = baseRoute + ' · ' + attempts.join(' → ')
-      if (['glm', 'granite', 'gemma'].includes(model))
-        response = await (e.AI as any).run(
-          models[model as 'glm' | 'granite' | 'gemma'],
-          model === 'granite'
-            ? { messages, stream, max_tokens: cap }
-            : {
-                messages,
-                chat_template_kwargs: { enable_thinking: false },
-                stream,
-                ...(saving || workersOnly
-                  ? { max_completion_tokens: cap }
-                  : stream
-                    ? {}
-                    : { max_completion_tokens: 4096 }),
-              },
-          { gateway },
-        )
-      else {
-        const open = model === 'astra'
-        const key = await vault(e, model)
-        const r = await e.AI.gateway(e.GATEWAY).run(
-          {
-            provider: open ? 'openai' : 'grok',
-            endpoint: open ? 'responses' : 'v1/chat/completions',
-            headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' },
-            query: open
-              ? {
-                  model: models.astra,
-                  input: messages,
-                  ...(saving ? { max_output_tokens: cap } : {}),
-                  store: false,
-                  stream,
-                  reasoning: { effort: 'low' },
-                }
+    await retry(
+      order,
+      async (candidate) => {
+        model = candidate
+        attempts.push(model)
+        route = baseRoute + ' · ' + attempts.join(' → ')
+        if (['glm', 'granite', 'gemma'].includes(model))
+          response = await (e.AI as any).run(
+            models[model as 'glm' | 'granite' | 'gemma'],
+            model === 'granite'
+              ? { messages, stream, max_tokens: cap }
               : {
-                  model: models.grok,
-                  ...(saving ? { max_tokens: cap } : {}),
                   messages,
+                  chat_template_kwargs: { enable_thinking: false },
                   stream,
-                  ...(stream ? { stream_options: { include_usage: true } } : {}),
+                  ...(saving || workersOnly
+                    ? { max_completion_tokens: cap }
+                    : stream
+                      ? {}
+                      : { max_completion_tokens: 4096 }),
                 },
-          },
-          { gateway },
-        )
-        if (!r.ok) {
-          const detail = await r.text().catch(() => '')
-          if (r.status !== 401 && quota(detail)) throw Error('insufficient_quota')
-          throw Object.assign(Error('provider'), { status: r.status })
+            { gateway },
+          )
+        else {
+          const open = model === 'astra'
+          const key = await vault(e, model)
+          const r = await e.AI.gateway(e.GATEWAY).run(
+            {
+              provider: open ? 'openai' : 'grok',
+              endpoint: open ? 'responses' : 'v1/chat/completions',
+              headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' },
+              query: open
+                ? {
+                    model: models.astra,
+                    input: messages,
+                    ...(saving ? { max_output_tokens: cap } : {}),
+                    store: false,
+                    stream,
+                    reasoning: { effort: 'low' },
+                  }
+                : {
+                    model: models.grok,
+                    ...(saving ? { max_tokens: cap } : {}),
+                    messages,
+                    stream,
+                    ...(stream ? { stream_options: { include_usage: true } } : {}),
+                  },
+            },
+            { gateway },
+          )
+          if (!r.ok) {
+            const detail = await r.text().catch(() => '')
+            if (r.status !== 401 && quota(detail)) throw Error('insufficient_quota')
+            throw Object.assign(Error('provider'), { status: r.status })
+          }
+          response = stream ? r.body : await r.json()
         }
-        response = stream ? r.body : await r.json()
-      }
-      if (stream && response instanceof ReadableStream) response = await preflight(response)
-      if (response?.error)
-        throw Error(quota(JSON.stringify(response.error)) ? 'insufficient_quota' : 'provider')
-    })
+        if (stream && response instanceof ReadableStream) response = await preflight(response)
+        if (response?.error)
+          throw Error(quota(JSON.stringify(response.error)) ? 'insufficient_quota' : 'provider')
+      },
+      () => throttle(e.DB).catch(() => {}),
+    )
     if (stream) {
       let answer = ''
       let usage: any = null,
@@ -606,14 +619,41 @@ export class Agent extends DurableObject<Env> {
     }
     try {
       const b = JSON.parse(row.request)
-      const result: any = await team(this.env, b, async (stage) => {
-        const ok = await db
-          .prepare("UPDATE jobs SET result=? WHERE id=? AND state='running' RETURNING id")
-          .bind(JSON.stringify({ stage }), id)
-          .first()
-        if (!ok) throw Error('Stopped.')
-        await this.ctx.storage.put('stage', stage)
-      })
+      const result: any =
+        b.model === 'orchestrator'
+          ? await orchestrate(
+              this.env.DB,
+              id,
+              b,
+              async (questions) => {
+                const start = Date.now()
+                const decision: any = await (this.env.AI as any).run(
+                  models.clef,
+                  { state: b.task, questions },
+                  { gateway: { id: this.env.GATEWAY, skipCache: true, collectLog: false } },
+                )
+                await metric(
+                  this.env,
+                  'clef',
+                  'route',
+                  'Orchestrator',
+                  decision.usage,
+                  start,
+                  null,
+                  b.project,
+                )
+                return { answers: decision.answers, cost: price('clef', decision.usage) }
+              },
+              (input) => generate(this.env, input),
+            )
+          : await team(this.env, b, async (stage) => {
+              const ok = await db
+                .prepare("UPDATE jobs SET result=? WHERE id=? AND state='running' RETURNING id")
+                .bind(JSON.stringify({ stage }), id)
+                .first()
+              if (!ok) throw Error('Stopped.')
+              await this.ctx.storage.put('stage', stage)
+            })
       result.task = b.task.slice(0, 120)
       result.baseSha = b.sha
       const gitKey = b.publish ? await githubKey(this.env) : ''
@@ -1246,6 +1286,15 @@ export default {
           b.test.length > 500
         )
           throw Error('Invalid request.')
+        if (
+          b.model === 'orchestrator' &&
+          (u.pathname !== '/api/run' ||
+            b.mode !== 'ask' ||
+            !b.project ||
+            b.publish ||
+            !Object.keys(b.files).length)
+        )
+          throw Error('Orchestration requires a read-only project job with files.')
         delete b.patch
         delete b.scheduled
         delete b.scheduleId
@@ -1267,7 +1316,7 @@ export default {
       if (u.pathname === '/api/job') {
         if (b.cancel)
           await e.DB.prepare(
-            "UPDATE jobs SET state=CASE state WHEN 'queued' THEN 'cancelled' ELSE 'stopping' END,request=NULL,result=NULL WHERE id=? AND state IN ('queued','running')",
+            "UPDATE jobs SET state=CASE state WHEN 'queued' THEN 'cancelled' ELSE 'stopping' END,request=NULL,result=CASE WHEN state='running' THEN result ELSE NULL END WHERE id=? AND state IN ('queued','running')",
           )
             .bind(b.id)
             .run()

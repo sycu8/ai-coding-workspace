@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs'
 import { Miniflare } from 'miniflare'
 const src = await build({
   stdin: {
-    contents: ['automation', 'records', 'intelligence', 'connect', 'github']
+    contents: ['orchestrator', 'monitor', 'automation', 'records', 'intelligence', 'connect', 'github']
       .map((x) => 'export * from "./src/' + x + '"')
       .join('\n'),
     resolveDir: process.cwd(),
@@ -217,4 +217,118 @@ test('Savings keep workspace and project windows separate and skip media and inc
     assert.deepEqual(daily, [{ model: 'glm', n: 1, skipped: 3, i: 1000, o: 500, spent: 0.0002605 }])
     assert.deepEqual(monthly, [{ model: 'gemma', n: 1, skipped: 0, i: 500, o: 100, spent: 0.00008 }])
     assert.deepEqual(rates, { grok: [2, 6], astra: [8, 40] })
+  }))
+
+async function startGroup(db) {
+  const brief = {
+    project: '1',
+    scope: 'project:1',
+    repo: 'sycu8/demo',
+    mode: 'ask',
+    task: 'Review the project',
+    files: { 'index.ts': 'const x=1' },
+    focus: 'index.ts',
+  }
+  await lib.enqueue(db, 'group', brief)
+  assert.ok(await lib.claimJob(db, 'group'))
+  return brief
+}
+const allRoles = async (questions) => ({
+  answers: Object.fromEntries(Object.keys(questions).map((k) => [k, 0.95])),
+  cost: 0.001,
+})
+test('Clef selects ten concurrent specialists, reserves all slots and synthesizes once', () =>
+  run(async (db) => {
+    const brief = await startGroup(db)
+    await db.prepare("INSERT INTO settings VALUES('key-astra','mock'),('key-grok','mock')").run()
+    await lib.enqueue(db, 'next', brief)
+    let active = 0,
+      peak = 0,
+      merges = 0
+    const models = []
+    const result = await lib.orchestrate(db, 'group', brief, allRoles, async (input) => {
+      assert.equal(input.mode, 'ask')
+      assert.equal(input.publish, undefined)
+      if (input.plan) {
+        assert.equal(JSON.parse(input.plan).length, 10)
+        assert.equal(active, 0)
+        merges++
+        return { model: 'gemma', summary: 'Combined', cost: 0.01 }
+      }
+      models.push(input.model)
+      peak = Math.max(peak, ++active)
+      assert.equal(await lib.claimJob(db, 'next'), null)
+      active--
+      return { summary: input.task, model: input.model, cost: 0.001 }
+    })
+    assert.equal(peak, 10)
+    assert.equal(merges, 1)
+    assert.equal(result.summary, 'Combined')
+    assert.ok(Math.abs(result.cost - 0.021) < 1e-8)
+    assert.ok(models.includes('astra') && models.includes('grok') && models.includes('workers'))
+    assert.ok(await lib.claimJob(db, 'next'))
+  }))
+test('Budget and provider cooldown narrow reservations then restore capacity', () =>
+  run(async (db) => {
+    const brief = await startGroup(db)
+    await db.prepare("INSERT INTO project_budget VALUES('1',1)").run()
+    await db
+      .prepare("INSERT INTO project_usage VALUES('1',?,'glm','edit',10,10,0,0,0.8)")
+      .bind(Date.now())
+      .run()
+    assert.equal(await lib.reserve(db, 'group', 10, 'budget'), 2)
+    await db.prepare('DELETE FROM project_usage').run()
+    await lib.throttle(db)
+    assert.equal(await lib.reserve(db, 'group', 10, 'rate'), 2)
+    await db.prepare("UPDATE settings SET value='0' WHERE key='queue:cooldown'").run()
+    assert.equal(await lib.reserve(db, 'group', 10, 'restored'), 10)
+    await db
+      .prepare("INSERT INTO project_usage VALUES('1',?,'glm','edit',10,10,0,0,1)")
+      .bind(Date.now())
+      .run()
+    await assert.rejects(
+      lib.orchestrate(db, 'group', brief, allRoles, async () => {
+        throw Error('unexpected')
+      }),
+      /budget/,
+    )
+  }))
+test('Invalid decisions stay local, failed specialists are marked, cancellation prevents synthesis', () =>
+  run(async (db) => {
+    const brief = await startGroup(db)
+    const single = await lib.orchestrate(
+      db,
+      'group',
+      brief,
+      async () => ({ answers: {} }),
+      async (input) => {
+        assert.equal(input.model, 'workers')
+        return { summary: 'Local', model: 'glm', cost: 0 }
+      },
+    )
+    assert.equal(single.specialists.length, 1)
+    let index = 0
+    const partial = await lib.orchestrate(db, 'group', brief, allRoles, async (input) => {
+      if (!index++ || input.plan) throw Error('unavailable')
+      return { summary: 'Finding', model: 'glm', cost: 0 }
+    })
+    assert.match(partial.summary, /Partial results/)
+    assert.equal(partial.specialists.filter((x) => x.model === 'unavailable').length, 1)
+    let calls = 0
+    await assert.rejects(
+      lib.orchestrate(
+        db,
+        'group',
+        brief,
+        async (schema) => {
+          await db.prepare("UPDATE jobs SET state='stopping' WHERE id='group'").run()
+          return allRoles(schema)
+        },
+        async () => {
+          calls++
+        },
+      ),
+      /Stopped/,
+    )
+    assert.equal(calls, 0)
   }))

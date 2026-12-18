@@ -1,5 +1,7 @@
-# Orange Code v1.2.0 beta 1
+# Orange Code v1.2.0
 
+- Route one brief with Clef 2 to up to ten specialists and combine their findings into one response.
+- Share ten background slots across jobs, with automatic throttling for budget pressure and rate limits.
 - Assign a brief to three specialists or queue independent tasks across repositories.
 - Limit background concurrency and serialize edit proposals per project.
 - Compare daily and monthly project costs and estimated text savings by repository.
