@@ -1,3 +1,4 @@
+import { research } from './research'
 import { liveSearch } from './live-search'
 import { mediaForm } from './studio'
 import { recordLookup, countTokens, day, type SourceTokens } from './cache-stats'
@@ -1186,19 +1187,25 @@ export default {
       const raw = multipart ? '' : await req.text()
       const meter = (model: string, usage: any, start: number, id?: string) =>
         metric(e, model, model === 'bge' ? 'memory' : 'media', model, usage, start, null, id)
-      if (u.pathname === '/api/media') {
-        if (raw.length > 8000000) throw Error('Sample too large.')
+      const lookup = (query: string, id?: string) =>
+        liveSearch(
+          e.AI,
+          e.GATEWAY,
+          query,
+          () => vault(e, 'astra'),
+          (usage, start) => metric(e, 'astra', 'web', 'Web Search', usage, start, null, id),
+        )
+      if (u.pathname === '/api/research') {
+        if (raw.length > 380000) throw Error('Research input too large.')
         return json(
-          await analyze(e, multipart ? await mediaForm(req) : JSON.parse(raw), meter, (query, id) =>
-            liveSearch(
-              e.AI,
-              e.GATEWAY,
-              query,
-              () => vault(e, 'astra'),
-              (usage, start) => metric(e, 'astra', 'web', 'Web Search', usage, start, null, id),
-            ),
+          await research(e, JSON.parse(raw), lookup, (model, usage, start, id) =>
+            metric(e, model, 'research', 'Research', usage, start, null, id),
           ),
         )
+      }
+      if (u.pathname === '/api/media') {
+        if (raw.length > 8000000) throw Error('Sample too large.')
+        return json(await analyze(e, multipart ? await mediaForm(req) : JSON.parse(raw), meter, lookup))
       }
       if (u.pathname === '/api/publish') {
         if (raw.length > 1600000) return json({ error: 'Build too large.' }, 413)

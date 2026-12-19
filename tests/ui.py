@@ -70,7 +70,7 @@ with sync_playwright() as pl:
       r.fulfill(status=403,content_type='text/html',headers={'cf-mitigated':'challenge','cf-ray':'demo-ray'},body='Verify')
       return
      if len(seen)==3:
-      assert b'public test query' in seen[2]
+      assert b'public test query' in seen[2] and b'"autoWeb":true' in seen[2]
       r.fulfill(json=dict(answer='Combined [1]',web=dict(checkedAt='2026-12-19T07:29:00Z',summary='Briefing',sources=[dict(url='https://example.org/news',title='News')])))
       return
      r.fulfill(json={'answer':'Test media output','transcript':'Voice'})
@@ -99,6 +99,7 @@ with sync_playwright() as pl:
     assert 'demo-ray' in p.inner_text('#err') and 'Session expired' not in p.inner_text('#err')
     assert p.is_visible('#sheet') and p.is_enabled('#inspect')
     p.check('#webToggle')
+    p.check('#studioAuto')
     p.fill('#webQuery','public test query')
     p.click('#inspect')
     p.wait_for_selector('#useResult:visible')

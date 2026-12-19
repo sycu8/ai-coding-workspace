@@ -1,3 +1,9 @@
+# Orange Code v1.7.0 beta 1
+
+- Decide when to search using Clef 2, including optional Auto mode in AI Studio.
+- Compare up to five PDF, DOCX, XLSX or CSV files in one analysis.
+- Start Deep Research on demand, compare two parallel searches, review dated citations and print a report to PDF.
+
 # Orange Code v1.6.0
 
 - Discover Cloudflare accounts from a token, offer a multi-account picker and retain manual account entry.

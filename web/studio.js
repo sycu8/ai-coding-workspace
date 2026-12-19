@@ -123,7 +123,7 @@ export function studio({ dialog, api, popup, state, apply, file }) {
  <label id="speech" hidden><input type="checkbox" id="audio"> Include speech · Up to 120 seconds and 50 MB</label>
  <textarea id="goalText" maxlength="1200" rows="2" placeholder="Example · Describe each screen and the mobile interactions"></textarea>
  <label id="webOption"><input id="webToggle" type="checkbox"> AI Web Search · OpenAI</label>
- <div id="webFields" hidden><label>Public search query<input id="webQuery" type="search" maxlength="300" placeholder="VN-Index latest close and market news"></label>
+ <div id="webFields" hidden><label><input id="studioAuto" type="checkbox"> Auto · Let Clef 2 decide if the query needs live sources</label><label>Public search query<input id="webQuery" type="search" maxlength="300" placeholder="VN-Index latest close and market news"></label>
  <p>Only the public query goes to OpenAI via AI Gateway. Search and token fees apply. Results may be delayed. The image and private prompt stay with Workers AI.</p></div>
  <p>Analyze sends the preview and selected audio to Workers AI. Charges may apply. Source files are not stored on the server.</p>
  <button class="primary" id="inspect" disabled>Analyze</button><p role="status" id="err"></p><pre id="report"></pre><div id="webSources" hidden></div><button hidden id="useResult">Add to agent prompt</button><button hidden id="saveReport">Download report</button></div>`,
@@ -143,6 +143,7 @@ export function studio({ dialog, api, popup, state, apply, file }) {
     task = $('#goalText'),
     speech = $('#speech'),
     webToggle = $('#webToggle'),
+    studioAuto = $('#studioAuto'),
     webQuery = $('#webQuery'),
     webFields = $('#webFields'),
     sources = $('#webSources')
@@ -169,6 +170,7 @@ export function studio({ dialog, api, popup, state, apply, file }) {
       webToggle.checked = false
       webToggle.onchange()
     }
+    studioAuto.checked = false
     webQuery.value = ''
     sources.hidden = true
     sources.replaceChildren()
@@ -231,7 +233,7 @@ export function studio({ dialog, api, popup, state, apply, file }) {
     sources.hidden = true
     sources.replaceChildren()
     reference = ''
-    webToggle.disabled = webQuery.disabled = true
+    webToggle.disabled = studioAuto.disabled = webQuery.disabled = true
     inspect.dataset.running = '1'
     inspect.disabled = input.disabled = frames.disabled = true
     use.hidden = save.hidden = true
@@ -249,6 +251,7 @@ export function studio({ dialog, api, popup, state, apply, file }) {
           project: payload.project,
           task: payload.task,
           kind: payload.kind,
+          autoWeb: webToggle.checked && studioAuto.checked,
           webQuery: webToggle.checked ? webQuery.value.trim() : undefined,
         }),
       )
@@ -285,7 +288,7 @@ export function studio({ dialog, api, popup, state, apply, file }) {
         details.append(label, document.createTextNode(r.web.summary))
         sources.append(details)
       }
-      err.textContent = 'Review before sending to the agent.'
+      err.textContent = (r.lookup ? r.lookup + ' · ' : '') + 'Review before sending to the agent.'
       use.hidden = save.hidden = false
       if (result.isConnected) result.scrollIntoView({ block: 'nearest' })
     } catch (e) {
@@ -299,7 +302,7 @@ export function studio({ dialog, api, popup, state, apply, file }) {
         err.append(' ', link)
       }
     } finally {
-      webToggle.disabled = webQuery.disabled = false
+      webToggle.disabled = studioAuto.disabled = webQuery.disabled = false
       delete inspect.dataset.running
       inspect.disabled = input.disabled = false
       frames.disabled = !!media?.voice
