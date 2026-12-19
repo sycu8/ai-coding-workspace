@@ -1,3 +1,9 @@
+# Orange Code v1.4.0
+
+- Narrow long Ask context around requested identifiers, remove duplicate memory and report character reductions.
+- Enable semantic cache by default on newly synced projects. Match close paraphrases with context checks, metered BGE-M3 embeddings and project cache clearing.
+- Preserve existing project preferences across syncs. Track exact hits, semantic hits, misses, original token usage and embedding overhead in Costs. No schema migration is required.
+
 # Orange Code v1.3.0
 
 - Choose Team coding to assign files with Clef 2, test combined changes, create contributor branches and open one draft PR.

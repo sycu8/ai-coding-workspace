@@ -1,4 +1,4 @@
-import { queue, trends } from './operations.js'
+import { cacheReport, queue, trends } from './operations.js'
 export function graph(paths, files) {
   const known = new Set(paths),
     edges = [],
@@ -48,7 +48,7 @@ export function center(ctx, initial = 'home') {
     cost: ['Costs', 'Workers AI savings and forecasts'],
     cloud: ['Cloudflare', 'Infrastructure and billing'],
     docs: ['Documents', 'PDF, Excel, Figma and voice'],
-    memory: ['Cache and MCP', 'Reuse answers and connect tools'],
+    memory: ['Cache and MCP', 'Compress context and reuse answers'],
   }
   const need = () => {
     if (!s.project) throw Error('Select a repository in Projects first.')
@@ -555,6 +555,7 @@ export function center(ctx, initial = 'home') {
         const ref = savings(box, d.savings)
         if (d.history) trends(box, d, { add, panel, usd, ref })
       }
+      if (d.cacheStats) cacheReport(box, d.cacheStats, { add, panel })
       const a = panel(
         box,
         'Monthly project costs · Vietnam time',
@@ -683,18 +684,69 @@ export function center(ctx, initial = 'home') {
     if (id === 'memory') {
       const cache = panel(
         box,
-        'Project cache',
-        'In Ask + Auto or Workers AI, cache the first question and answer of a new chat for reuse in the same context.',
+        'Context compression and cache',
+        'Cache the first Ask response in a new project chat for one hour. Select Auto or Workers AI. Start a new chat with caching off for a fresh answer.',
       )
-      const opt = field(cache, 'Enable cache for this tab', 'checkbox', s.cache)
-      opt.onchange = () => {
-        s.cache = opt.checked
+      const opt = field(
+        cache,
+        s.project ? 'Enable cache for this project' : 'Enable cache for this tab',
+        'checkbox',
+        s.cache,
+      )
+      const semantic = field(
+        cache,
+        'Reuse close paraphrases automatically',
+        'checkbox',
+        s.semantic && s.cache,
+      )
+      semantic.disabled = !opt.checked
+      async function persist() {
+        opt.disabled = semantic.disabled = true
+        try {
+          if (s.project)
+            await api('cache/mode', {
+              project: s.project,
+              mode: !opt.checked ? 'off' : semantic.checked ? 'semantic' : 'exact',
+            })
+          s.cache = opt.checked
+          s.semantic = semantic.checked
+          ctx.save()
+        } catch (e) {
+          opt.checked = !!s.cache
+          semantic.checked = !!s.semantic
+          toast(e.message)
+        } finally {
+          opt.disabled = false
+          semantic.disabled = !opt.checked
+        }
+      }
+      semantic.onchange = persist
+      add(
+        cache,
+        'p',
+        'Exact hits use no model. Semantic matches require a BGE-M3 embedding and at least 96% similarity for supported explanation prompts. Similarity does not guarantee correctness.',
+      )
+      const compact = field(cache, 'Compress context', 'checkbox', s.compact !== false)
+      compact.onchange = () => {
+        s.compact = compact.checked
         ctx.save()
+      }
+      add(
+        cache,
+        'p',
+        'Trim repeated history and narrow long files around named symbols in Ask. Edit requests keep the original source windows.',
+      )
+      opt.onchange = () => {
+        if (!opt.checked) semantic.checked = false
+        return persist()
       }
       const task = field(cache, 'Question', 'textarea', document.querySelector('#task').value)
       button(cache, 'Find similar answers', async () => {
         need()
         const rows = await api('similar', {
+          model: document.querySelector('#model').value,
+          workspaceDigest: await ctx.workspaceDigest(s.files),
+          compact: s.compact !== false,
           task: task.value.trim(),
           files: ctx.context(s.files, s.focus, task.value.trim()),
           focus: s.focus,
@@ -709,6 +761,12 @@ export function center(ctx, initial = 'home') {
           button(x, 'Use as reference', () => apply(r.answer))
         }
       })
+      if (s.project)
+        button(cache, 'Clear project cache', async () => {
+          const { cleared } = await api('cache/clear', { project: s.project })
+          toast(cleared + ' cached answers removed')
+          await show('memory')
+        })
       const m = panel(
         box,
         'Read-only MCP',

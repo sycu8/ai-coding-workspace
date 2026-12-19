@@ -169,9 +169,23 @@ test('Vietnam billing month and independent budget stops', async () => {
     }
     const tick = () => app.scheduled({ cron: '*/15 * * * *' }, { DB: db })
     await tick()
+    const mode = (id) =>
+      db
+        .prepare('SELECT value FROM settings WHERE key=?')
+        .bind('cacheMode:' + id)
+        .first('value')
+    assert.equal(await mode(1), 'semantic')
+    await db.prepare("UPDATE settings SET value='off' WHERE key='cacheMode:1'").run()
+    await db
+      .prepare(
+        "INSERT INTO projects(id,repo,branch,private,archived) VALUES('2','sycu8/two','main',0,0)",
+      )
+      .run()
     list.push({ ...list[0], id: 2, full_name: 'sycu8/two' })
     list[0].pushed_at = '2026-12-14'
     await tick()
+    assert.equal(await mode(1), 'off')
+    assert.equal(await mode(2), null)
     assert.equal(
       (await db.prepare("SELECT pushed FROM repo_sync WHERE id='1'").first()).pushed,
       '2026-12-14',

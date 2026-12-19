@@ -452,3 +452,98 @@ test('Team memory bounds retained vectors, rejects secrets and isolates commits 
     await lib.indexProject(env, { id: '1', clear: true }, meter)
     assert.equal(vectors.length, 0)
   }))
+
+test('Semantic cache reuses embeddings, guards meaning and respects context and expiry', () =>
+  run(async (db) => {
+    const b = {
+      task: 'Explain getOrderTotal in orders.ts v2',
+      project: '1',
+      repo: 'sycu8/demo',
+      sha,
+      mode: 'ask',
+      model: 'workers',
+      history: '',
+      cache: true,
+      semantic: true,
+      memory: { notes: 'source', history: [] },
+      files: { 'orders.ts': 'code' },
+      workspaceDigest: 'first',
+      indexVersion: 9,
+    }
+    await lib.saveAnswer(db, b, 'Cached answer')
+    const batches = []
+    const env = {
+      DB: db,
+      AI: {
+        run: async (model, { text }) => {
+          assert.equal(model, '@cf/baai/bge-m3')
+          batches.push(text.length)
+          return { data: text.map(() => [1, 0]) }
+        },
+      },
+    }
+    let tracked = 0
+    const hit = async (patch) =>
+      lib.semantic(env, { ...b, ...patch }, async () => {
+        tracked++
+      })
+    const task = 'Please describe getOrderTotal in orders.ts v2?'
+    assert.match(await (await hit({ task })).text(), /Semantic cache/)
+    assert.match(await (await hit({ task })).text(), /Cached answer/)
+    assert.deepEqual(batches, [2, 1])
+    assert.equal(tracked, 2)
+    for (const change of [
+      { task: 'Explain getOrderTotal in orders.ts v3' },
+      { task: 'Explain getOrderTotal in users.ts v2' },
+      { task: 'Do not explain getOrderTotal in orders.ts v2' },
+      { task: 'Explain getOrderTotal in orders.ts v2 without tests' },
+      { mode: 'edit' },
+      { compact: false },
+      { cache: false },
+      { semantic: false },
+      { model: 'auto' },
+      { history: 'follow up' },
+      { workspaceDigest: 'other' },
+      { indexVersion: 11 },
+      { sha: 'b'.repeat(40) },
+      { project: '2' },
+      { memory: { notes: 'source', history: [['changed']] } },
+    ]) {
+      assert.equal(await hit({ task, ...change }), undefined)
+    }
+    assert.equal(tracked, 2)
+    env.AI.run = async () => ({ data: [[0, 1]] })
+    assert.equal(await hit({ task }), undefined)
+    env.AI.run = async () => ({ data: [[0, 0]] })
+    assert.equal(await hit({ task }), undefined)
+    await db
+      .prepare("UPDATE settings SET value=json_set(value,'$.created',0) WHERE key LIKE 'occache:%'")
+      .run()
+    assert.equal(await lib.cached(db, b), undefined)
+    assert.equal(await hit({ task }), undefined)
+  }))
+test('Cache does not retain credentials or incomplete oversized answers', () =>
+  run(async (db) => {
+    const b = {
+      task: 'Explain settings',
+      mode: 'ask',
+      model: 'workers',
+      cache: true,
+      project: '1',
+      sha,
+      memory: { notes: '' },
+      files: {},
+    }
+    const secret = 'sk-' + 'a'.repeat(35)
+    for (const [change, answer] of [
+      [{}, secret],
+      [{}, 'x'.repeat(16000)],
+      [{ task: secret }, 'ok'],
+      [{ files: { 'a.js': secret } }, 'ok'],
+    ])
+      await lib.saveAnswer(db, { ...b, ...change }, answer)
+    assert.equal(
+      (await db.prepare("SELECT COUNT(*) n FROM settings WHERE key LIKE 'occache:%'").first()).n,
+      0,
+    )
+  }))

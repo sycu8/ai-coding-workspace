@@ -58,6 +58,16 @@ Each GitHub repository gets its own project. Pick a file and try a focused reque
 
 These are routing defaults, not benchmark results. Use the [cost estimator](https://workspace.orangecloud.vn/#cost) for list-price estimates. Image tokens, reasoning, retries and additional agent steps affect total usage. Check [Cloudflare rates](https://developers.cloudflare.com/workers-ai/platform/pricing/) and the model cards for current pricing. Review OCR output against the original, especially for numbers and tables.
 
+## Context compression and semantic cache
+
+Open **Control center → Cache and MCP**. Compression is on by default. Ask can narrow long files around explicit identifiers, marking omitted lines and keeping nearby declarations. Broad requests keep the normal context window. Compression removes repeated prose and duplicate memory entries. Edit requests keep original source windows. The response label reports removed characters, not billed tokens. Disable compression when examining distant dependencies.
+
+Newly synced projects default to semantic and exact caching. Existing projects retain their settings. Use the cache controls to disable either semantic matching or all caching. The cache can reuse the first Ask response in a fresh project chat for one hour with Auto or Workers AI. Exact hits require no model call. Matching includes the selected model mode, repo, revision, open file digest, focus, compression setting, notes, relevant project history and vector snapshot revision. Cacheable exchanges stay out of subsequent cache lookup history. Clear project cache removes cached responses and embeddings for that project. It does not delete project history.
+
+**Reuse close paraphrases automatically** applies to supported English and Vietnamese explanation requests. The subject must match, including identifiers, paths and numbers. BGE-M3 cosine similarity must reach 0.96. This is a heuristic. Embeddings are metered and stored lazily in D1. A missing or invalid embedding falls back to normal generation. Manual search shows broader matches for review. Follow-up turns, background agents, edits and publishing never use automatic answer replay.
+
+Control center → Costs shows cache performance by repository for today, 7 days or 30 days in Vietnam time. Hit rate counts exact and semantic hits divided by eligible lookups. Reused tokens sum original provider input and output usage once per hit. Hits missing either count contribute only to hit rate. Embedding tokens are separate. These figures do not predict the exact size or price of a fresh generation.
+
 ## Workers AI savings
 
 Open **Control center → Costs** in the private workspace. Compare the last 24 hours across the workspace or this month's project calls in Vietnam time. These periods overlap. Switch between Grok 4.7 and GPT-6.3 Astra without sending prompts or making any model requests.

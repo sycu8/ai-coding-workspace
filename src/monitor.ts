@@ -100,7 +100,7 @@ export async function listProjects(db: D1Database) {
   return (
     await db
       .prepare(
-        `SELECT p.id,p.repo,p.branch,p.private,p.archived,p.updated,s.pushed,j.state job,
+        `SELECT p.id,p.repo,p.branch,p.private,p.archived,p.updated,s.pushed,j.state job,(SELECT value FROM settings WHERE key='cacheMode:'||p.id) cacheMode,
  CASE WHEN j.state='running' THEN json_extract(j.result,'$.stage') END stage,
  CASE WHEN b.usd>0 AND u.spent>=b.usd THEN 'stop' WHEN b.usd>0 AND ROUND(u.spent*5-b.usd*4,10)>0 THEN 'save' END budget
  FROM projects p LEFT JOIN repo_sync s ON s.id=p.id

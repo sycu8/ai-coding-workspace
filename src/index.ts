@@ -1,7 +1,18 @@
+import { recordLookup, countTokens, day, type SourceTokens } from './cache-stats'
 import { oauth } from './oauth'
 import { owner } from './identity'
 import { plans, alerts, checks } from './records'
-import { compress, selectModel, cached, saveAnswer, similar, finance } from './intelligence'
+import { minimize } from './compact'
+import {
+  cacheKey,
+  semantic,
+  compress,
+  selectModel,
+  cached,
+  saveAnswer,
+  similar,
+  finance,
+} from './intelligence'
 import { cloud, mcp, safeText, figma } from './connect'
 import { icon, manifest, sw } from './mobile'
 import { pushSetup, alert, monitor, tick, plan } from './automation'
@@ -273,7 +284,7 @@ async function generate(e: Env, b: any, stream = false, deferTests = false): Pro
   if (secretPattern.test(JSON.stringify([b.plan, b.patch, b.memory, chunks])))
     throw Error('Possible secret in context.')
   const casual = b.model === 'workers' && model === 'granite' && !b.project && !b.repo && !b.history
-  const prompt = JSON.stringify({
+  const payload = {
     focus,
     files: casual ? {} : chunks,
     history: saving ? b.history.slice(-700) : b.history,
@@ -287,7 +298,11 @@ async function generate(e: Env, b: any, stream = false, deferTests = false): Pro
     plan: b.plan,
     patch: b.patch,
     task,
-  })
+  }
+  const original = JSON.stringify(payload)
+  const prompt = b.compact === false ? original : minimize(payload, mode)
+  const removed = original.length - prompt.length + (b.historySaved || 0)
+  if (removed > 0) route += ' · ' + removed.toLocaleString('en-US') + ' context characters removed'
   const messages = [
     {
       role: 'system',
@@ -395,6 +410,11 @@ async function generate(e: Env, b: any, stream = false, deferTests = false): Pro
             : (d.choices?.[0]?.delta?.content ??
               (d.type === 'response.output_text.delta' ? d.delta : ''))
         usage = d.usage ?? d.response?.usage ?? usage
+        if (
+          d.choices?.[0]?.finish_reason === 'length' ||
+          d.choices?.[0]?.finish_reason === 'content_filter'
+        )
+          b.cache = false
         if (t && first === null) first = Date.now() - start
         if (t && answer.length < 16000) answer += t
         if (t) c.enqueue(encoder.encode(JSON.stringify({ t }) + '\n'))
@@ -416,8 +436,15 @@ async function generate(e: Env, b: any, stream = false, deferTests = false): Pro
           },
           async flush(c) {
             emit(rest, c)
-            if (finished && b.project) await saveAnswer(e.DB, b, answer).catch(() => {})
-            if (finished && b.project) await remember(e.DB, b, answer, route, crypto.randomUUID())
+            if (finished && b.project) await saveAnswer(e.DB, b, answer, usage).catch(() => {})
+            if (finished && b.project)
+              await remember(
+                e.DB,
+                b,
+                answer,
+                b.cache && !b.history ? '[cache] ' + route : route,
+                crypto.randomUUID(),
+              )
             if (finished) await metric(e, model, mode, route, usage, start, first, b.project)
           },
         }),
@@ -923,6 +950,9 @@ export default {
   async scheduled(event: ScheduledController, e: Env) {
     if (event.cron !== '*/15 * * * *') return
     await e.DB.batch([
+      e.DB.prepare(
+        "DELETE FROM settings WHERE key GLOB 'cacheStats:*' AND json_extract(value,'$.date')<?",
+      ).bind(day() - 29),
       e.DB.prepare('DELETE FROM jobs WHERE created<?').bind(Date.now() - 86400000),
       e.DB.prepare('DELETE FROM project_usage WHERE created<?').bind(historyStart()),
     ])
@@ -1203,12 +1233,33 @@ export default {
         if (!code || secretPattern.test(code) || code.length > 30000) throw Error('Cannot create test.')
         return json({ code, model: spec.model })
       }
+      if (u.pathname === '/api/cache/mode') {
+        const p = await project(e.DB, b.project)
+        if (!['off', 'exact', 'semantic'].includes(b.mode)) throw Error('Unsupported cache mode.')
+        await e.DB.prepare('INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)')
+          .bind('cacheMode:' + p.id, b.mode)
+          .run()
+        return json({ ok: true })
+      }
+      if (u.pathname === '/api/cache/clear') {
+        const p = await project(e.DB, b.project)
+        const cleared = await e.DB.prepare(
+          "DELETE FROM settings WHERE key GLOB 'occache:*' AND CASE WHEN json_valid(value) THEN json_extract(value,'$.project')=? END",
+        )
+          .bind(p.id)
+          .run()
+        return json({ cleared: cleared.meta.changes })
+      }
       if (u.pathname === '/api/similar') {
         clean(b.files)
         if (!b.project || typeof b.task !== 'string' || !b.task.trim() || b.task.length > 4800)
           throw Error('Enter a question.')
         b.history = ''
+        b.cache = true
+        b.mode = 'ask'
+        delete b.cacheHistory
         await enrich(e.DB, b)
+        b.indexVersion = (await vectorStatus(e, b.project)).at
         await checkBudget(e.DB, b.project)
         return json(await similar(e, b, (usage, start) => meter('bge', usage, start, b.project)))
       }
@@ -1345,7 +1396,12 @@ export default {
         delete b.patch
         delete b.scheduled
         delete b.scheduleId
-        b.history = compress(b.history)
+        delete b.queryVector
+        delete b.indexVersion
+        delete b.cacheHistory
+        const rawHistory = b.history
+        if (b.compact !== false) b.history = compress(rawHistory)
+        b.historySaved = rawHistory.length - b.history.length
         if (b.publish && b.mode !== 'edit') throw Error('Only agents can create PRs.')
         await enrich(e.DB, b)
         if (b.model === 'crew') {
@@ -1354,8 +1410,42 @@ export default {
             throw Error('Refresh the project and remove sensitive files.')
         }
         if (u.pathname === '/api/stream' && b.mode === 'ask') {
-          const hit = await cached(e.DB, b)
-          if (hit) return hit
+          if (b.cache === true && b.project && !b.history && ['workers', 'auto'].includes(b.model)) {
+            b.indexVersion = (await vectorStatus(e, b.project)).at
+            b.cacheHistory = b.memory.history
+            if (await cacheKey(b)) {
+              let source: SourceTokens | undefined, embedding: number | null | undefined
+              const capture = (row: SourceTokens) => {
+                source = row
+              }
+              const exact = await cached(e.DB, b, capture)
+              let paraphrase: Response | undefined
+              if (!exact && b.semantic === true && !(await checkBudget(e.DB, b.project))) {
+                paraphrase = await semantic(
+                  e,
+                  b,
+                  async (usage, start) => {
+                    embedding = countTokens(
+                      usage?.input_tokens ?? usage?.prompt_tokens ?? usage?.total_tokens,
+                    )
+                    await meter('bge', usage, start, b.project)
+                  },
+                  capture,
+                ).catch(() => {
+                  embedding ??= null
+                  return undefined
+                })
+              }
+              await recordLookup(
+                e.DB,
+                b.project,
+                exact ? 'exact' : paraphrase ? 'semantic' : 'miss',
+                source,
+                embedding,
+              ).catch(() => {})
+              if (exact || paraphrase) return (exact || paraphrase)!
+            }
+          }
         }
         await recall(e, b, meter).catch(() => {})
         if (u.pathname === '/api/stream') {

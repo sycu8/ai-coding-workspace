@@ -653,6 +653,10 @@ async function poll() {
   }
 }
 let controller
+async function workspaceDigest(files) {
+  const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(files)))
+  return Array.from(new Uint8Array(hash), (n) => n.toString(16).padStart(2, '0')).join('')
+}
 async function ask(body) {
   controller = new AbortController()
   const start = performance.now()
@@ -761,6 +765,7 @@ async function send() {
       const row = (await api('projects')).find((p) => p.repo.toLowerCase() === state.repo.toLowerCase())
       if (row) {
         state.project = row.id
+        Object.assign(state, cacheDefaults(row))
         state.repo = row.repo
       }
     }
@@ -795,6 +800,10 @@ async function send() {
       publish,
       repair: !!state.repair,
       cache: !!state.cache,
+      semantic: !!state.semantic,
+      compact: state.compact !== false,
+      workspaceDigest:
+        state.cache && mode === 'ask' && !history ? await workspaceDigest(state.files) : undefined,
       scope: state.name,
       project: state.project,
       repo: state.repo,
@@ -1397,6 +1406,9 @@ async function compare(run = false) {
   )
 }
 
+function cacheDefaults(p) {
+  return { cache: ['exact', 'semantic'].includes(p.cacheMode), semantic: p.cacheMode === 'semantic' }
+}
 const projectTabs = new Map()
 function lastKey() {
   return state.project ? 'orange-last-job-' + state.project : 'orange-last-job'
@@ -1544,6 +1556,7 @@ async function openProject(p, refresh = false) {
           openedAt: Date.now(),
           repo: project.repo,
           project: p.id,
+          ...cacheDefaults(project),
           name: project.repo.slice(6),
           base: project.branch,
           sha: '',
@@ -1727,6 +1740,7 @@ function launch(initial = 'home') {
       escape,
       tools: actions,
       models: info.models,
+      workspaceDigest,
       icon,
       context,
       openFile,
@@ -1944,6 +1958,7 @@ const actions = {
       ...data,
       repo: row.repo,
       project: row.id,
+      ...cacheDefaults(row),
       archived: row.archived,
       name: repo.split('/')[1],
       files: {},
