@@ -1,15 +1,36 @@
 export async function fleet(e: { ACCOUNT: string; DB: D1Database }, key: string, b: any) {
+  key = key.trim().replace(/^Bearer\s+/i, '')
+  const account = b.account || e.ACCOUNT
+  if (b.account && !/^[0-9a-f]{32}$/i.test(b.account))
+    throw Error('Enter a 32-character Cloudflare account ID.')
+  if (account !== e.ACCOUNT && b.op === 'rollback') throw Error('External accounts are read-only.')
   if (!key || key.length > 512 || /\s/.test(key)) throw Error('Cloudflare token required.')
   async function request(path: string, body?: object) {
-    const r = await fetch('https://api.cloudflare.com/client/v4/accounts/' + e.ACCOUNT + path, {
+    const r = await fetch('https://api.cloudflare.com/client/v4/accounts/' + account + path, {
       method: body ? 'POST' : 'GET',
       redirect: 'error',
-      headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' },
+      signal: AbortSignal.timeout(15000),
+      headers: {
+        Authorization: 'Bearer ' + key,
+        'User-Agent': 'OrangeCode/1.5',
+        Accept: 'application/json',
+        ...(body ? { 'Content-Type': 'application/json' } : {}),
+      },
       body: body ? JSON.stringify(body) : undefined,
     })
     const d: any = await r.json().catch(() => null)
-    if (!r.ok || !d?.success)
-      throw Error('Cloudflare ' + r.status + ' · Check permissions and deployment version.')
+    if (!r.ok || !d?.success) {
+      const code = Number(d?.errors?.[0]?.code)
+      const hint =
+        r.status === 401 || [6003, 6111, 9109].includes(code)
+          ? 'Check the API token.'
+          : r.status === 403 || code === 10000
+            ? 'Check account ID and token permissions.'
+            : r.status === 429
+              ? 'Rate limited. Retry later.'
+              : 'Check account and request.'
+      throw Error('HTTP ' + r.status + (code ? ' (' + code + ')' : '') + ' · ' + hint)
+    }
     return d
   }
   if (b.op === 'list') {
@@ -20,7 +41,7 @@ export async function fleet(e: { ACCOUNT: string; DB: D1Database }, key: string,
         try {
           for (let page = 1; page <= 100; page++) {
             const d = await request(
-              kind === 'worker' ? '/workers/scripts' : '/pages/projects?per_page=50&page=' + page,
+              kind === 'worker' ? '/workers/scripts' : '/pages/projects?per_page=10&page=' + page,
             )
             for (const row of d.result)
               items.push({
@@ -30,12 +51,20 @@ export async function fleet(e: { ACCOUNT: string; DB: D1Database }, key: string,
               })
             if (kind === 'worker' || page >= (d.result_info?.total_pages || 1)) break
           }
-        } catch {
-          errors.push(kind)
+        } catch (err) {
+          const reason =
+            err instanceof Error && /^HTTP \d+/.test(err.message)
+              ? err.message
+              : 'Connection failed. Retry.'
+          errors.push((kind === 'worker' ? 'Workers Scripts Read' : 'Pages Read') + ' · ' + reason)
         }
       }),
     )
-    return { items: items.sort((a, b) => a.name.localeCompare(b.name)), errors }
+    return {
+      readOnly: account !== e.ACCOUNT,
+      items: items.sort((a, b) => a.name.localeCompare(b.name)),
+      errors,
+    }
   }
   const pages = b.kind === 'pages',
     name = b.name
@@ -47,7 +76,7 @@ export async function fleet(e: { ACCOUNT: string; DB: D1Database }, key: string,
     throw Error('Invalid app.')
   const root = (pages ? '/pages/projects/' : '/workers/scripts/') + name
   async function history() {
-    const d = (await request(root + '/deployments' + (pages ? '?env=production&per_page=25' : '')))
+    const d = (await request(root + '/deployments' + (pages ? '?env=production&per_page=10' : '')))
       .result
     const active = pages
       ? (await request(root)).result.canonical_deployment?.id

@@ -28,6 +28,7 @@ test('Worker Access JWT, origin and isolation', async () => {
       // Keep request mocks isolated from pending Durable Object alarms.
       env=Object.create(env)
       env.AI={run:async(model,q)=>{
+       if(q.messages?.[1]?.content?.[1]?.type==='image_url')return {response:'Image analyzed',usage:{input_tokens:2,output_tokens:3}}
        if(model.includes('bge-m3')){
          if(q.text[0].startsWith('Clarify')) throw Error('Unavailable')
          return {data:q.text.map(()=>[1,0]),usage:{input_tokens:5}}
@@ -310,6 +311,8 @@ test('Worker Access JWT, origin and isolation', async () => {
         miss: 3,
         input: 24,
         output: 4,
+        grokHits: 2,
+        grokTicks: 720000,
         embeddings: 5,
         unknownEmbeddings: 1,
         unmetered: 0,
@@ -318,6 +321,24 @@ test('Worker Access JWT, origin and isolation', async () => {
     assert.equal((await post('cache/mode', { project: '11', mode: 'invalid' })).ok, false)
     assert.equal((await post('cache/mode', { project: '11', mode: 'off' })).ok, true)
     assert.equal((await (await post('project', { id: '11' })).json()).project.cacheMode, 'off')
+    const upload = async (origin = domain, type = 'image/jpeg') => {
+      const f = new FormData()
+      f.set('meta', JSON.stringify({ kind: 'summary', task: 'Explain this screenshot' }))
+      f.set('image', new Blob([new Uint8Array([255, 216, 255, 224, 10, 22])], { type }), 'preview.jpg')
+      const req = new Request(domain + '/api/media', {
+        method: 'POST',
+        headers: { ...owner, origin, 'x-orange': '1' },
+        body: f,
+      })
+      return mf.dispatchFetch(req.url, {
+        method: 'POST',
+        headers: Object.fromEntries(req.headers),
+        body: new Uint8Array(await req.arrayBuffer()),
+      })
+    }
+    assert.equal((await upload('https://other.org')).status, 403)
+    assert.equal((await upload(domain, 'text/plain')).status, 400)
+    assert.deepEqual(await (await upload()).json(), { answer: 'Image analyzed', transcript: '' })
   } finally {
     await mf.dispose()
   }

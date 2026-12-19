@@ -12,6 +12,48 @@ async function infer(e: Env, model: string, input: any) {
     throw Error('Workers AI unavailable. Check quota or try a smaller sample.')
   }
 }
+// Accept binary previews only after the same Access, origin and custom-header checks as JSON.
+export async function mediaForm(req: Request) {
+  const reader = req.body?.getReader()
+  if (!reader) throw Error('Missing sample.')
+  const chunks: Uint8Array[] = []
+  let length = 0
+  while (true) {
+    const part = await reader.read()
+    if (part.done) break
+    length += part.value.byteLength
+    if (length > 6100000) {
+      await reader.cancel()
+      throw Error('Invalid sample size.')
+    }
+    chunks.push(part.value)
+  }
+  const form = await new Response(new Blob(chunks), {
+    headers: { 'content-type': req.headers.get('content-type')! },
+  }).formData()
+  const meta = form.get('meta')
+  if (typeof meta !== 'string' || meta.length > 9000) throw Error('Invalid media details.')
+  const { project, task, kind } = JSON.parse(meta)
+  async function part(name: string, type: string, max: number) {
+    const f = form.get(name)
+    if (f === null) return
+    if (typeof f === 'string' || f.type !== type || !f.size || f.size > max)
+      throw Error('Invalid ' + name + ' sample.')
+    const bytes = new Uint8Array(await f.arrayBuffer())
+    let raw = ''
+    for (let i = 0; i < bytes.length; i += 16384)
+      raw += String.fromCharCode(...bytes.subarray(i, i + 16384))
+    return btoa(raw)
+  }
+  const image = await part('image', 'image/jpeg', 2100000)
+  return {
+    project,
+    task,
+    kind,
+    image: image ? 'data:image/jpeg;base64,' + image : undefined,
+    audio: await part('audio', 'audio/wav', 3840044),
+  }
+}
 export async function analyze(e: Env, b: any, meter: Meter) {
   const id = b.project ? (await project(e.DB, b.project)).id : undefined
   if (b.kind === 'speech' && !b.audio) throw Error('Audio required.')

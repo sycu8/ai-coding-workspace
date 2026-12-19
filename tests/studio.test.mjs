@@ -155,3 +155,41 @@ test('Workers and Pages rollback require matching active version, successful tar
     global.fetch = orig
   }
 })
+test('Fleet paginates Pages independently, normalizes tokens and isolates permission failures', async () => {
+  const orig = global.fetch
+  const account = 'c'.repeat(32),
+    env = { ACCOUNT: 'a'.repeat(32) }
+  try {
+    let denied = false
+    global.fetch = async (url, req) => {
+      assert.equal(req.headers.Authorization, 'Bearer demo')
+      assert.ok(url.includes('/accounts/' + account + '/'))
+      if (url.endsWith('/workers/scripts'))
+        return Response.json({ success: true, result: [{ id: 'sample' }] })
+      assert.match(url, /per_page=10&page=[12]$/)
+      if (denied)
+        return Response.json({ errors: [{ code: 10000, message: 'do not echo demo' }] }, { status: 403 })
+      return Response.json({
+        success: true,
+        result: [{ name: 'page' + url.at(-1) }],
+        result_info: { total_pages: 2 },
+      })
+    }
+    const list = () => fleet(env, 'Bearer demo', { op: 'list', account })
+    const result = await list()
+    assert.equal(result.readOnly, true)
+    assert.deepEqual(
+      result.items.map((x) => x.name),
+      ['page1', 'page2', 'sample'],
+    )
+    denied = true
+    const partial = await list()
+    assert.equal(partial.items.length, 1)
+    assert.match(partial.errors[0], /Pages Read.*403/)
+    assert.doesNotMatch(partial.errors[0], /demo/)
+    await assert.rejects(fleet(env, 'demo', { op: 'rollback', account }), /read-only/)
+    await assert.rejects(fleet(env, 'demo', { op: 'list', account: '../invalid' }), /account ID/)
+  } finally {
+    global.fetch = orig
+  }
+})

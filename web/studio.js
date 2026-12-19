@@ -207,13 +207,32 @@ export function studio({ dialog, api, popup, state, apply, file }) {
       if (media.voice) payload.kind = 'speech'
       if (media.voice || audio.checked) payload.audio = await wav(source)
       if (!inspect.isConnected || !popup.open) return
-      const r = await api('media', payload)
+      const form = new FormData()
+      form.set(
+        'meta',
+        JSON.stringify({ project: payload.project, task: payload.task, kind: payload.kind }),
+      )
+      function file(name, text, type) {
+        const bytes = Uint8Array.from(atob(text), (c) => c.charCodeAt(0))
+        form.set(name, new Blob([bytes], { type }), name === 'image' ? 'preview.jpg' : 'sample.wav')
+      }
+      if (payload.image) file('image', payload.image.split(',')[1], 'image/jpeg')
+      if (payload.audio) file('audio', payload.audio, 'audio/wav')
+      const r = await api('media', form)
       result.textContent = r.answer + (r.transcript ? '\n\nTranscript\n' + r.transcript : '')
       err.textContent = 'Review before sending to the agent.'
       use.hidden = save.hidden = false
       if (result.isConnected) result.scrollIntoView({ block: 'nearest' })
     } catch (e) {
       err.textContent = e.message
+      if (e.login) {
+        const link = document.createElement('a')
+        link.href = '/'
+        link.target = '_blank'
+        link.rel = 'noopener noreferrer'
+        link.textContent = 'Open workspace in a new tab'
+        err.append(' ', link)
+      }
     } finally {
       delete inspect.dataset.running
       inspect.disabled = input.disabled = false

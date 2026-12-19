@@ -171,7 +171,9 @@ export function center(ctx, initial = 'home') {
         for (const row of rows.filter((r) => r.n)) {
           const line = add(result, 'div', '', 'costLine')
           add(line, 'span', labels[row.model] + ' · ' + count(row.n))
-          add(line, 'b', money(row.spent) + ' vs ' + money(compare(row)))
+          const diff = compare(row) - row.spent
+          add(line, 'b', money(Math.abs(diff)) + (diff < 0 ? ' extra' : ' saved'))
+          add(result, 'small', 'Spent ' + money(row.spent) + ' · Reference ' + money(compare(row)))
         }
       }
       if (sum('skipped'))

@@ -18,7 +18,7 @@ export const checks = select('occheck', 'host status ms updated')
 export const ratings = select('ocrate', 'job rating model created')
 export const answers = select(
   'occache',
-  'id project sha fingerprint created task answer vector sourceInput sourceOutput',
+  'id project sha fingerprint created task answer vector sourceInput sourceOutput sourceModel sourceUSD',
 )
 export function put(db: D1Database, group: Group, id: string, row: object) {
   return db

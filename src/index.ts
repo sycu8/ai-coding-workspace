@@ -1,3 +1,4 @@
+import { mediaForm } from './studio'
 import { recordLookup, countTokens, day, type SourceTokens } from './cache-stats'
 import { oauth } from './oauth'
 import { owner } from './identity'
@@ -204,6 +205,7 @@ async function generate(e: Env, b: any, stream = false, deferTests = false): Pro
     }>()
   ).results.map((r) => r.key.slice(4))
   const start = Date.now()
+  let complexity = 'unknown'
   const workersOnly = ['workers', 'glm', 'granite'].includes(model)
   if (model === 'workers') {
     model = localRoute(mode, task, !!b.repo || !!b.project)
@@ -211,7 +213,10 @@ async function generate(e: Env, b: any, stream = false, deferTests = false): Pro
   } else if (model === 'auto' && saving) {
     model = 'gemma'
     route = 'Auto · Gemma'
-  } else if (model === 'auto' && stream && !keys.length) {
+  } else if (model === 'auto' && mode === 'edit' && b.plan && ['hard', 'simple'].includes(b.planLevel)) {
+    complexity = b.planLevel
+    route = 'Plan · ' + complexity
+  } else if (model === 'auto' && !keys.length) {
     model = 'gemma'
     route = 'Auto · Gemma'
   } else if (model === 'auto') {
@@ -238,6 +243,7 @@ async function generate(e: Env, b: any, stream = false, deferTests = false): Pro
       let ans = decision.answers?.level
       let label = ans?.choice ?? ans?.value ?? ans?.answer ?? ans?.label ?? ans
       if (label !== 'hard' && label !== 'simple') throw Error()
+      complexity = label
       route = 'Clef 2 · ' + label
       model =
         label === 'hard' && keys.includes('astra')
@@ -250,16 +256,19 @@ async function generate(e: Env, b: any, stream = false, deferTests = false): Pro
       route = 'Gemma · Clef unavailable'
     }
   }
-  if (!saving && mode === 'plan' && b.architect) {
-    model = keys.includes('astra') ? 'astra' : keys.includes('grok') ? 'grok' : 'gemma'
-    b.history = 'Complexity: ' + route + ' · ' + b.history
+  if (!saving && b.model === 'auto' && ['ask', 'plan', 'edit'].includes(mode)) {
+    const hard = complexity === 'hard'
+    const external = keys.filter((k) => !b.blocked?.includes(k))
+    const local = localRoute(mode, task, !!b.repo || !!b.project || Object.keys(files).length > 0)
+    const candidates = hard && external.length ? external : [...new Set([local, 'gemma'])]
+    const preferred = mode === 'edit' ? 'grok' : 'astra'
+    const fallback = candidates.includes(preferred) ? preferred : candidates[0]
+    model = await selectModel(e.DB, candidates, fallback, mode, hard).catch(() => fallback)
+    route += ' · Adaptive ' + (model === fallback ? 'default' : 'ranked')
   }
-  if (!saving && b.model === 'auto' && model !== 'gemma' && keys.length > 1) {
-    model = await selectModel(e.DB, keys, model).catch(() => model)
-    route += ' · balanced'
-  }
+  if (!saving && mode === 'plan' && b.architect) b.history = 'Complexity: ' + route + ' · ' + b.history
   if (!['glm', 'granite', 'gemma', 'grok', 'astra'].includes(model)) throw Error('Invalid model.')
-  const limit = saving ? 3600 : mode === 'plan' && route.endsWith('simple') ? 3800 : 9500
+  const limit = saving ? 3600 : mode === 'plan' && complexity === 'simple' ? 3800 : 9500
   const related: string[][] = (b.memory?.related || []).slice(0, saving ? 1 : 2)
   const chunks = context(files, focus, task, limit - related.reduce((sum, [, v]) => sum + v.length, 0))
   const evidence = related.filter(([path, excerpt]) => !chunks[path]?.includes(excerpt))
@@ -310,7 +319,7 @@ async function generate(e: Env, b: any, stream = false, deferTests = false): Pro
     },
     { role: 'user', content: prompt },
   ]
-  if (!workersOnly && model !== 'gemma' && !keys.includes(model))
+  if (!['glm', 'granite', 'gemma'].includes(model) && !keys.includes(model))
     throw Error('No saved key for this model.')
   let response: any
   const attempts: string[] = []
@@ -323,7 +332,7 @@ async function generate(e: Env, b: any, stream = false, deferTests = false): Pro
         ? ['gemma']
         : workersOnly
           ? [...new Set([model, 'gemma'])]
-          : chain(model, keys).filter(
+          : [...new Set([model, ...chain(model, keys)])].filter(
               (m) => !b.blocked?.includes(m) && (mode !== 'design' || m !== 'gemma'),
             )
     await retry(
@@ -436,7 +445,7 @@ async function generate(e: Env, b: any, stream = false, deferTests = false): Pro
           },
           async flush(c) {
             emit(rest, c)
-            if (finished && b.project) await saveAnswer(e.DB, b, answer, usage).catch(() => {})
+            if (finished && b.project) await saveAnswer(e.DB, b, answer, usage, model).catch(() => {})
             if (finished && b.project)
               await remember(
                 e.DB,
@@ -503,6 +512,7 @@ async function generate(e: Env, b: any, stream = false, deferTests = false): Pro
   return {
     summary,
     edits: b.plan ? edits : undefined,
+    complexity,
     exhausted: attempts.slice(0, -1),
     updated,
     test,
@@ -537,12 +547,20 @@ async function team(e: Env, b: any, checkpoint: (s: string) => Promise<void>) {
   const plan = await generate(e, { ...b, mode: 'plan', model: planner, architect: b.model === 'auto' })
   const blocked = plan.exhausted
   const developer =
-    b.model === 'workers'
-      ? 'workers'
-      : ['grok', 'astra'].find((m) => keys.includes(m) && !blocked.includes(m)) ||
-        (b.model === 'pair' ? 'workers' : 'gemma')
+    b.model === 'auto'
+      ? 'auto'
+      : b.model === 'workers'
+        ? 'workers'
+        : ['grok', 'astra'].find((m) => keys.includes(m) && !blocked.includes(m)) ||
+          (b.model === 'pair' ? 'workers' : 'gemma')
   await checkpoint('edit')
-  const edit = await generate(e, { ...b, model: developer, blocked, plan: plan.summary.slice(0, 1800) })
+  const edit = await generate(e, {
+    ...b,
+    model: developer,
+    blocked,
+    planLevel: plan.complexity,
+    plan: plan.summary.slice(0, 1800),
+  })
   edit.route = 'Plan ' + plan.route + ' · Code ' + edit.route
   edit.cost = plan.cost == null || edit.cost == null ? null : plan.cost + edit.cost
   edit.summary = '**Plan** · ' + plan.summary + '\n\n**Implementation** · ' + edit.summary
@@ -1145,21 +1163,24 @@ export default {
               .all()
           ).results,
         )
+      const multipart =
+        u.pathname === '/api/media' &&
+        req.headers.get('content-type')?.startsWith('multipart/form-data;')
       if (
         req.method !== 'POST' ||
         req.headers.get('origin') !== u.origin ||
-        req.headers.get('content-type') !== 'application/json' ||
+        (!multipart && req.headers.get('content-type') !== 'application/json') ||
         req.headers.get('x-orange') !== '1'
       )
         return json({ error: 'Forbidden' }, 403)
       if (u.pathname === '/api/compare') return json(await compareOnce(e))
       if (u.pathname === '/api/check') return json(await checkProviders(e))
-      const raw = await req.text()
+      const raw = multipart ? '' : await req.text()
       const meter = (model: string, usage: any, start: number, id?: string) =>
         metric(e, model, model === 'bge' ? 'memory' : 'media', model, usage, start, null, id)
       if (u.pathname === '/api/media') {
         if (raw.length > 8000000) throw Error('Sample too large.')
-        return json(await analyze(e, JSON.parse(raw), meter))
+        return json(await analyze(e, multipart ? await mediaForm(req) : JSON.parse(raw), meter))
       }
       if (u.pathname === '/api/publish') {
         if (raw.length > 1600000) return json({ error: 'Build too large.' }, 413)

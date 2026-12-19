@@ -175,24 +175,40 @@ function dialog(title, body) {
   popup.showModal()
 }
 async function api(path, b) {
+  const multipart = b instanceof FormData
   const r = await fetch(
     '/api/' + path,
     b
       ? {
           method: 'POST',
+          redirect: 'manual',
           headers: {
-            'Content-Type': 'application/json',
+            ...(multipart ? {} : { 'Content-Type': 'application/json' }),
             'X-Orange': '1',
             ...(path === 'github' && (token || projectToken)
               ? { 'X-Github-Token': token || projectToken }
               : {}),
           },
-          body: JSON.stringify(b),
+          body: multipart ? b : JSON.stringify(b),
         }
-      : {},
+      : { redirect: 'manual' },
   )
-  if (!r.headers.get('content-type')?.includes('application/json'))
-    throw Error('Session expired. Sign in again.')
+  if (r.type === 'opaqueredirect' || r.status === 401)
+    throw Object.assign(Error('Sign in again, then retry.'), { login: true })
+  if (!r.headers.get('content-type')?.includes('application/json')) {
+    const ray = r.headers.get('cf-ray')
+    const message =
+      r.headers.get('cf-mitigated') === 'challenge'
+        ? 'Cloudflare verification required. Open the workspace, then retry.'
+        : r.status === 403
+          ? 'Access denied. Check workspace access.'
+          : r.status === 413
+            ? 'Upload too large. Try a smaller sample.'
+            : 'Request failed (HTTP ' + r.status + '). Retry later.'
+    throw Object.assign(Error(message + (ray ? ' Ray ID ' + ray : '')), {
+      login: r.status === 403 || r.headers.get('cf-mitigated') === 'challenge',
+    })
+  }
   let data = await r.json()
   if (!r.ok || data.error) throw Error(data.error || 'Connection failed')
   return data
@@ -2161,6 +2177,15 @@ desk()
 status()
   .then(() => {
     if (info.local) return
+    if (state.project) {
+      const current = state
+      api('projects')
+        .then((rows) => {
+          const project = rows.find((p) => p.id === current.project)
+          if (state === current && project?.cacheMode) Object.assign(current, cacheDefaults(project))
+        })
+        .catch(() => {})
+    }
     if (location.search === '?github=connected') {
       history.replaceState({}, '', '/')
       toast('GitHub connected. Open Projects to choose a repository.')
