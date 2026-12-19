@@ -298,6 +298,26 @@ test('Worker Access JWT, origin and isolation', async () => {
     assert.match(await ask('Clarify getOrderTotal'), /grok/)
     assert.equal((await (await post('cache/clear', { project: '11' })).json()).cleared, 2)
     assert.match(await ask('Explain getOrderTotal'), /grok/)
+    const stats = (await (await mf.dispatchFetch(domain + '/api/finance', { headers: owner })).json())
+      .cacheStats
+    assert.deepEqual(stats.rows, [
+      {
+        project: '11',
+        repo: 'sycu8/demo',
+        date: stats.today,
+        exact: 1,
+        semantic: 1,
+        miss: 3,
+        input: 24,
+        output: 4,
+        embeddings: 5,
+        unknownEmbeddings: 1,
+        unmetered: 0,
+      },
+    ])
+    assert.equal((await post('cache/mode', { project: '11', mode: 'invalid' })).ok, false)
+    assert.equal((await post('cache/mode', { project: '11', mode: 'off' })).ok, true)
+    assert.equal((await (await post('project', { id: '11' })).json()).project.cacheMode, 'off')
   } finally {
     await mf.dispose()
   }

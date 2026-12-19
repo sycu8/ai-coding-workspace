@@ -765,6 +765,7 @@ async function send() {
       const row = (await api('projects')).find((p) => p.repo.toLowerCase() === state.repo.toLowerCase())
       if (row) {
         state.project = row.id
+        Object.assign(state, cacheDefaults(row))
         state.repo = row.repo
       }
     }
@@ -1405,6 +1406,9 @@ async function compare(run = false) {
   )
 }
 
+function cacheDefaults(p) {
+  return { cache: ['exact', 'semantic'].includes(p.cacheMode), semantic: p.cacheMode === 'semantic' }
+}
 const projectTabs = new Map()
 function lastKey() {
   return state.project ? 'orange-last-job-' + state.project : 'orange-last-job'
@@ -1552,6 +1556,7 @@ async function openProject(p, refresh = false) {
           openedAt: Date.now(),
           repo: project.repo,
           project: p.id,
+          ...cacheDefaults(project),
           name: project.repo.slice(6),
           base: project.branch,
           sha: '',
@@ -1953,6 +1958,7 @@ const actions = {
       ...data,
       repo: row.repo,
       project: row.id,
+      ...cacheDefaults(row),
       archived: row.archived,
       name: repo.split('/')[1],
       files: {},

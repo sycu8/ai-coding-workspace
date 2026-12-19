@@ -7,12 +7,18 @@ export type Project = {
   archived: number
   notes: string
   updated: number
+  cacheMode?: string
 }
 export const upsert = `INSERT INTO projects(id,repo,branch,private,archived) VALUES(?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET repo=excluded.repo,branch=excluded.branch,private=excluded.private,archived=excluded.archived`
 export const secretPattern =
   /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----|(?:gh[pousr]_|github_pat_|sk-|xai-)[a-zA-Z0-9_-]{20,}/
 export async function project(db: D1Database, id: string) {
-  const p = await db.prepare('SELECT * FROM projects WHERE id=?').bind(id).first<Project>()
+  const p = await db
+    .prepare(
+      `SELECT p.*, (SELECT value FROM settings WHERE key='cacheMode:'||p.id) cacheMode FROM projects p WHERE p.id=?`,
+    )
+    .bind(id)
+    .first<Project>()
   if (!p) throw Error('Project not found.')
   return p
 }
@@ -63,6 +69,14 @@ export async function sync(db: D1Database, token: string) {
         }),
       )
       await db.batch([
+        // Set the default only for projects that do not yet exist in this transaction.
+        db
+          .prepare(
+            `INSERT OR IGNORE INTO settings(key,value)
+          SELECT 'cacheMode:'||json_extract(r.value,'$[0]'),'semantic' FROM json_each(?) r
+          WHERE NOT EXISTS(SELECT 1 FROM projects p WHERE p.id=json_extract(r.value,'$[0]'))`,
+          )
+          .bind(payload),
         db
           .prepare(
             `INSERT INTO projects(id,repo,branch,private,archived)
@@ -116,6 +130,10 @@ export async function enrich(db: D1Database, b: any) {
         .match(/[\p{L}\d_.-]{4,}/gu) || [],
     ),
   ].slice(0, 16)
+  if (b.mode === 'ask' && b.cache === undefined && p.cacheMode) {
+    b.cache = p.cacheMode !== 'off'
+    b.semantic = p.cacheMode === 'semantic'
+  }
   const shared = ['orchestrator', 'crew'].includes(b.model)
   const cachedAsk =
     b.cache === true && b.mode === 'ask' && !b.history && ['auto', 'workers'].includes(b.model)

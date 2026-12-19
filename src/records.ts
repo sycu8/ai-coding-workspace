@@ -16,7 +16,10 @@ export const plans = select('ocplan', 'id project due period body state last job
 export const alerts = select('ocalert', 'id created project kind note')
 export const checks = select('occheck', 'host status ms updated')
 export const ratings = select('ocrate', 'job rating model created')
-export const answers = select('occache', 'id project sha fingerprint created task answer vector')
+export const answers = select(
+  'occache',
+  'id project sha fingerprint created task answer vector sourceInput sourceOutput',
+)
 export function put(db: D1Database, group: Group, id: string, row: object) {
   return db
     .prepare('INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)')

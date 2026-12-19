@@ -1,8 +1,18 @@
+import { recordLookup, countTokens, day, type SourceTokens } from './cache-stats'
 import { oauth } from './oauth'
 import { owner } from './identity'
 import { plans, alerts, checks } from './records'
 import { minimize } from './compact'
-import { semantic, compress, selectModel, cached, saveAnswer, similar, finance } from './intelligence'
+import {
+  cacheKey,
+  semantic,
+  compress,
+  selectModel,
+  cached,
+  saveAnswer,
+  similar,
+  finance,
+} from './intelligence'
 import { cloud, mcp, safeText, figma } from './connect'
 import { icon, manifest, sw } from './mobile'
 import { pushSetup, alert, monitor, tick, plan } from './automation'
@@ -426,7 +436,7 @@ async function generate(e: Env, b: any, stream = false, deferTests = false): Pro
           },
           async flush(c) {
             emit(rest, c)
-            if (finished && b.project) await saveAnswer(e.DB, b, answer).catch(() => {})
+            if (finished && b.project) await saveAnswer(e.DB, b, answer, usage).catch(() => {})
             if (finished && b.project)
               await remember(
                 e.DB,
@@ -940,6 +950,9 @@ export default {
   async scheduled(event: ScheduledController, e: Env) {
     if (event.cron !== '*/15 * * * *') return
     await e.DB.batch([
+      e.DB.prepare(
+        "DELETE FROM settings WHERE key GLOB 'cacheStats:*' AND json_extract(value,'$.date')<?",
+      ).bind(day() - 29),
       e.DB.prepare('DELETE FROM jobs WHERE created<?').bind(Date.now() - 86400000),
       e.DB.prepare('DELETE FROM project_usage WHERE created<?').bind(historyStart()),
     ])
@@ -1220,6 +1233,14 @@ export default {
         if (!code || secretPattern.test(code) || code.length > 30000) throw Error('Cannot create test.')
         return json({ code, model: spec.model })
       }
+      if (u.pathname === '/api/cache/mode') {
+        const p = await project(e.DB, b.project)
+        if (!['off', 'exact', 'semantic'].includes(b.mode)) throw Error('Unsupported cache mode.')
+        await e.DB.prepare('INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)')
+          .bind('cacheMode:' + p.id, b.mode)
+          .run()
+        return json({ ok: true })
+      }
       if (u.pathname === '/api/cache/clear') {
         const p = await project(e.DB, b.project)
         const cleared = await e.DB.prepare(
@@ -1392,13 +1413,37 @@ export default {
           if (b.cache === true && b.project && !b.history && ['workers', 'auto'].includes(b.model)) {
             b.indexVersion = (await vectorStatus(e, b.project)).at
             b.cacheHistory = b.memory.history
-            const hit = await cached(e.DB, b)
-            if (hit) return hit
-            if (b.semantic === true && !(await checkBudget(e.DB, b.project))) {
-              const reused = await semantic(e, b, (usage, start) =>
-                meter('bge', usage, start, b.project),
-              ).catch(() => undefined)
-              if (reused) return reused
+            if (await cacheKey(b)) {
+              let source: SourceTokens | undefined, embedding: number | null | undefined
+              const capture = (row: SourceTokens) => {
+                source = row
+              }
+              const exact = await cached(e.DB, b, capture)
+              let paraphrase: Response | undefined
+              if (!exact && b.semantic === true && !(await checkBudget(e.DB, b.project))) {
+                paraphrase = await semantic(
+                  e,
+                  b,
+                  async (usage, start) => {
+                    embedding = countTokens(
+                      usage?.input_tokens ?? usage?.prompt_tokens ?? usage?.total_tokens,
+                    )
+                    await meter('bge', usage, start, b.project)
+                  },
+                  capture,
+                ).catch(() => {
+                  embedding ??= null
+                  return undefined
+                })
+              }
+              await recordLookup(
+                e.DB,
+                b.project,
+                exact ? 'exact' : paraphrase ? 'semantic' : 'miss',
+                source,
+                embedding,
+              ).catch(() => {})
+              if (exact || paraphrase) return (exact || paraphrase)!
             }
           }
         }

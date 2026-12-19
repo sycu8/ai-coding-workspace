@@ -1,3 +1,4 @@
+import { statsQuery, day, sourceTokens, type SourceTokens } from './cache-stats'
 import { comparisonRates } from './core'
 import { ratings, answers, put } from './records'
 import { secretPattern } from './projects'
@@ -38,7 +39,7 @@ function generationCosts(db: D1Database, table: 'telemetry' | 'project_usage', s
 export async function finance(db: D1Database) {
   const now = new Date(Date.now() + 25200000),
     days = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 0)).getUTCDate()
-  const [usage, models, tasks, daily, monthly, history] = await db.batch([
+  const [usage, models, tasks, daily, monthly, history, lookups] = await db.batch([
     db
       .prepare(
         'SELECT COUNT(*) n,COUNT(cost) priced,SUM(cost) spent,SUM(input) i,SUM(output) o FROM project_usage WHERE created>=?',
@@ -71,10 +72,15 @@ export async function finance(db: D1Database) {
        FROM records GROUP BY repo,day ORDER BY day DESC,repo`,
       )
       .bind(historyStart()),
+    statsQuery(db),
   ])
   const stats: any = usage.results[0]
   return {
     stats,
+    cacheStats: {
+      today: day(),
+      rows: lookups.results.map((r: any) => ({ ...JSON.parse(r.value), repo: r.repo })),
+    },
     history: history.results,
     savings: { daily: daily.results, monthly: monthly.results, rates: comparisonRates },
     models: models.results,
@@ -126,16 +132,17 @@ function replay(answer: string, route: string) {
     { headers: { 'content-type': 'application/x-ndjson', 'cache-control': 'no-store' } },
   )
 }
-export async function cached(db: D1Database, b: any) {
+export async function cached(db: D1Database, b: any, onHit?: (source: SourceTokens) => void) {
   const key = await cacheKey(b)
   if (!key) return
   const row = await db
-    .prepare(`SELECT answer FROM ${answers} WHERE id=? AND created>?`)
+    .prepare(`SELECT answer,sourceInput,sourceOutput FROM ${answers} WHERE id=? AND created>?`)
     .bind(key.id, Date.now() - ttl)
-    .first<{ answer: string }>()
+    .first<{ answer: string } & SourceTokens>()
+  if (row) onHit?.(row)
   if (row) return replay(row.answer, 'Exact cache · 0 new tokens')
 }
-export async function saveAnswer(db: D1Database, b: any, answer: string) {
+export async function saveAnswer(db: D1Database, b: any, answer: string, usage?: unknown) {
   const key = await cacheKey(b)
   if (!key || !answer?.trim() || answer.length >= 16000 || secretPattern.test(answer)) return
   await put(db, 'occache', key.id, {
@@ -146,6 +153,7 @@ export async function saveAnswer(db: D1Database, b: any, answer: string) {
     task: b.task,
     answer,
     vector: b.queryVector,
+    ...sourceTokens(usage),
   })
 }
 
@@ -174,7 +182,7 @@ export function intent(task: string) {
 }
 type Env = { DB: D1Database; AI: Ai; GATEWAY: string }
 type Meter = (usage: any, start: number) => Promise<void>
-type Row = { id: string; task: string; answer: string; vector: string | null }
+type Row = SourceTokens & { id: string; task: string; answer: string; vector: string | null }
 function validVector(v: any): v is number[] {
   return (
     Array.isArray(v) &&
@@ -192,7 +200,7 @@ export async function similar(e: Env, b: any, track: Meter, auto = false) {
   if (!key || (auto && !signature) || b.task.length > 1200) return []
   const rows = (
     await e.DB.prepare(
-      `SELECT id,task,answer,vector FROM ${answers} WHERE project=? AND sha=? AND fingerprint=? AND created>? ORDER BY created DESC LIMIT 12`,
+      `SELECT id,task,answer,vector,sourceInput,sourceOutput FROM ${answers} WHERE project=? AND sha=? AND fingerprint=? AND created>? ORDER BY created DESC LIMIT 12`,
     )
       .bind(b.project, b.sha, key.fingerprint, Date.now() - ttl)
       .all<Row>()
@@ -229,7 +237,13 @@ export async function similar(e: Env, b: any, track: Meter, auto = false) {
         )
       }
       const score = v.length === q.length ? dot(q, v) / Math.sqrt(dot(q, q) * dot(v, v)) : 0
-      return { task: r.task, answer: r.answer, score: Math.min(1, score) }
+      return {
+        sourceInput: r.sourceInput,
+        sourceOutput: r.sourceOutput,
+        task: r.task,
+        answer: r.answer,
+        score: Math.min(1, score),
+      }
     })
     .filter((r) => Number.isFinite(r.score) && r.score >= (auto ? 0.96 : 0.8))
     .sort((a, b) => b.score - a.score)
@@ -237,9 +251,10 @@ export async function similar(e: Env, b: any, track: Meter, auto = false) {
   if (updates.length) await e.DB.batch(updates)
   return matches
 }
-export async function semantic(e: Env, b: any, track: Meter) {
+export async function semantic(e: Env, b: any, track: Meter, onHit?: (source: SourceTokens) => void) {
   if (!b.semantic || !b.cache || !intent(b.task)) return
   const [match] = await similar(e, b, track, true)
+  if (match) onHit?.(match)
   if (match)
     return replay(
       match.answer,

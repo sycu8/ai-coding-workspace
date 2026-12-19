@@ -1,4 +1,4 @@
-import { queue, trends } from './operations.js'
+import { cacheReport, queue, trends } from './operations.js'
 export function graph(paths, files) {
   const known = new Set(paths),
     edges = [],
@@ -555,6 +555,7 @@ export function center(ctx, initial = 'home') {
         const ref = savings(box, d.savings)
         if (d.history) trends(box, d, { add, panel, usd, ref })
       }
+      if (d.cacheStats) cacheReport(box, d.cacheStats, { add, panel })
       const a = panel(
         box,
         'Monthly project costs · Vietnam time',
@@ -686,7 +687,12 @@ export function center(ctx, initial = 'home') {
         'Context compression and cache',
         'Cache the first Ask response in a new project chat for one hour. Select Auto or Workers AI. Start a new chat with caching off for a fresh answer.',
       )
-      const opt = field(cache, 'Enable cache for this tab', 'checkbox', s.cache)
+      const opt = field(
+        cache,
+        s.project ? 'Enable cache for this project' : 'Enable cache for this tab',
+        'checkbox',
+        s.cache,
+      )
       const semantic = field(
         cache,
         'Reuse close paraphrases automatically',
@@ -694,10 +700,27 @@ export function center(ctx, initial = 'home') {
         s.semantic && s.cache,
       )
       semantic.disabled = !opt.checked
-      semantic.onchange = () => {
-        s.semantic = semantic.checked
-        ctx.save()
+      async function persist() {
+        opt.disabled = semantic.disabled = true
+        try {
+          if (s.project)
+            await api('cache/mode', {
+              project: s.project,
+              mode: !opt.checked ? 'off' : semantic.checked ? 'semantic' : 'exact',
+            })
+          s.cache = opt.checked
+          s.semantic = semantic.checked
+          ctx.save()
+        } catch (e) {
+          opt.checked = !!s.cache
+          semantic.checked = !!s.semantic
+          toast(e.message)
+        } finally {
+          opt.disabled = false
+          semantic.disabled = !opt.checked
+        }
       }
+      semantic.onchange = persist
       add(
         cache,
         'p',
@@ -714,10 +737,8 @@ export function center(ctx, initial = 'home') {
         'Trim repeated history and narrow long files around named symbols in Ask. Edit requests keep the original source windows.',
       )
       opt.onchange = () => {
-        semantic.disabled = !opt.checked
-        if (!opt.checked) s.semantic = semantic.checked = false
-        s.cache = opt.checked
-        ctx.save()
+        if (!opt.checked) semantic.checked = false
+        return persist()
       }
       const task = field(cache, 'Question', 'textarea', document.querySelector('#task').value)
       button(cache, 'Find similar answers', async () => {

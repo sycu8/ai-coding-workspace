@@ -15,8 +15,15 @@ with sync_playwright() as pl:
   assert p.evaluate("document.querySelector('#popup').scrollWidth <= document.querySelector('#popup').clientWidth+1")
   finance={'stats':{'n':0,'priced':0,'spent':None},'models':[],'tasks':[],'savings':{'rates':{'grok':[2,6],'astra':[8,40]},'daily':[{'model':'glm','i':1000,'o':500,'n':1,'skipped':2,'spent':0.00026}],'monthly':[]}}
   finance['history']=[dict(repo='demo/repo',day='2026-12-18',n=1,priced=1,i=1000,o=500,total=0.003,workers=0.00026),dict(repo='demo/other',day='2026-12-17',n=1,priced=1,i=0,o=0,total=0.002,workers=0)]
+  finance['cacheStats']=dict(today=42,rows=[dict(repo='demo/repo',date=42,exact=1,semantic=1,miss=2,input=1234,output=10,unmetered=1,embeddings=5,unknownEmbeddings=0),dict(repo='demo/other',date=30,exact=0,semantic=0,miss=4,input=0,output=0,unmetered=0,embeddings=0,unknownEmbeddings=0)])
   p.route('**/api/finance',lambda r:r.fulfill(json=finance))
   p.click('[data-section=cost]')
+  report=p.locator('.cacheReport')
+  assert '25.0%' in report.inner_text() and '1,244 tokens reused' in report.inner_text()
+  report.locator('select').last.select_option('1')
+  assert '50.0%' in report.inner_text()
+  report.locator('select').first.select_option('demo/other')
+  assert 'No eligible' in report.inner_text()
   result=p.locator('.costResult')
   assert '$0.00474 saved · 94.8%' in result.inner_text() and '2 calls excluded' in result.inner_text()
   p.select_option('.hubCard:has(.costResult) .costControls label:last-child select','astra')

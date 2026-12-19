@@ -347,3 +347,78 @@ export function queue(box, ctx, { add, field, button, panel }) {
   } else add(card, 'p', 'Open a project to assign tasks or schedule reviews.')
   refresh().catch((e) => (status.textContent = e.message))
 }
+
+export function cacheReport(box, data, { add, panel }) {
+  const card = panel(box, 'Cache performance', 'First Ask lookups only · Vietnam time')
+  card.classList.add('cacheReport')
+  const controls = add(card, 'div', '', 'costControls')
+  const repo = picker(add, controls, 'Repository', [
+    ['', 'All repositories'],
+    ...[...new Set(data.rows.map((r) => r.repo))].sort().map((r) => [r, r]),
+  ])
+  const period = picker(add, controls, 'Period', [
+    ['30', 'Last 30 days'],
+    ['7', 'Last 7 days'],
+    ['1', 'Today'],
+  ])
+  const result = add(card, 'div')
+  result.setAttribute('aria-live', 'polite')
+  function draw() {
+    result.replaceChildren()
+    const rows = data.rows.filter(
+      (r) =>
+        (!repo.value || r.repo === repo.value) &&
+        r.date > data.today - Number(period.value) &&
+        r.date <= data.today,
+    )
+    const sum = (k) => rows.reduce((n, r) => n + r[k], 0)
+    const hits = sum('exact') + sum('semantic'),
+      total = hits + sum('miss')
+    if (!total) {
+      add(result, 'p', 'No eligible cache lookups in this period.')
+      return
+    }
+    const fmt = (n) => n.toLocaleString('en-US')
+    const tiles = add(result, 'div', '', 'agentTotals')
+    for (const [label, value] of [
+      ['Hit rate', ((100 * hits) / total).toFixed(1) + '%'],
+      ['Hits / lookups', fmt(hits) + ' / ' + fmt(total)],
+      ['Input tokens reused', fmt(sum('input'))],
+      ['Output tokens reused', fmt(sum('output'))],
+    ]) {
+      const tile = add(tiles, 'div')
+      add(tile, 'small', label)
+      add(tile, 'b', value)
+    }
+    add(
+      result,
+      'p',
+      fmt(sum('exact')) +
+        ' exact · ' +
+        fmt(sum('semantic')) +
+        ' semantic · ' +
+        fmt(sum('miss')) +
+        ' misses',
+    )
+    add(result, 'strong', fmt(sum('input') + sum('output')) + ' tokens reused')
+    add(
+      result,
+      'p',
+      'Based on original provider usage. A fresh answer may use different tokens.' +
+        (sum('unmetered')
+          ? ' Hits excluded from token totals due to missing usage: ' + fmt(sum('unmetered')) + '.'
+          : ''),
+    )
+    add(
+      result,
+      'p',
+      'Embedding tokens reported separately: ' +
+        fmt(sum('embeddings')) +
+        (sum('unknownEmbeddings')
+          ? ' · Unknown usage for ' + fmt(sum('unknownEmbeddings')) + ' lookups'
+          : ''),
+    )
+  }
+  repo.onchange = period.onchange = draw
+  draw()
+}
