@@ -446,6 +446,15 @@ test('Worker Access JWT, origin and isolation', async () => {
     )
     assert.equal((await (await library('delete', { project: '11', id })).json()).deleted, true)
     assert.equal((await library('get', { project: '11', id })).status, 400)
+    const entry = { project: '11', version: '', op: 'save', kind: 'Decision', text: 'Keep tests small' }
+    const stored = await (await post('knowledge', entry)).json()
+    assert.equal(stored.entries[0].text, entry.text)
+    assert.equal((await post('knowledge', entry)).status, 400)
+    assert.deepEqual((await (await post('project', { id: '11' })).json()).knowledge, stored)
+    const matches = await (
+      await post('project-history', { project: '11', query: 'getOrderTotal' })
+    ).json()
+    assert.ok(matches.some((row) => row.task === 'Explain getOrderTotal'))
   } finally {
     await mf.dispose()
   }

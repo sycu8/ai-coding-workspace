@@ -5,6 +5,9 @@ with sync_playwright() as pl:
  for name,w,h in [('Desktop',1440,900),('Mobile',390,844),('Small',320,568),('Tablet',820,1000)]:
   p=b.new_page(viewport={'width':w,'height':h})
   p.set_default_timeout(3000)
+  def command(action):
+   p.click('#mobile [data-act=commands]' if w<760 else 'main [data-act=commands]')
+   p.click('#commandList [data-act='+action+']')
   errors=[]
   p.on('pageerror',lambda e:errors.append(str(e)))
   p.goto('http://127.0.0.1:4118')
@@ -119,7 +122,7 @@ with sync_playwright() as pl:
     assert r.request.post_data_json['account']=='a'*32
     r.fulfill(json=dict(items=[dict(name='sample',kind='worker')],errors=[]) if op=='list' else dict(active='a'*32,versions=[dict(id='b'*32,at='2026-12-14')]))
    p.route('**/api/fleet',inventory)
-   p.click('#personal [data-act=apps]')
+   command('apps')
    p.click('[data-act=fleet]')
    p.fill('#cloudKey','Bearer dummy')
    p.click('#inventory')
@@ -153,21 +156,44 @@ with sync_playwright() as pl:
   p.fill('#task','Read README.md')
   p.click('#send')
   p.wait_for_selector('#thread :text("answer 1")')
+  p.evaluate("Object.defineProperty(navigator,'clipboard',{value:{writeText:async t=>window.copied=t}})")
+  command('copyLatest')
+  assert p.evaluate('window.copied')=='answer 1'
+  command('rememberLatest')
+  assert p.input_value('#memText')=='answer 1'
+  p.keyboard.press('Escape')
   p.fill('#task','draft alpha')
   select('beta')
   assert not p.input_value('#task') and 'answer 1' not in p.inner_text('#thread')
   p.click('#context [data-act=memory]')
+  p.click('#conventions summary')
   assert p.input_value('#notes')=='beta'
+  def store_memory(r):
+   d=r.request.post_data_json
+   assert d['project']=='2' and d['pinned'] and d['version']==''
+   r.fulfill(json=dict(version='v1',entries=[dict(d,id='1',created=1234)]))
+  p.route('**/api/knowledge',store_memory)
+  p.click('#memForm summary')
+  p.fill('#memText','Store decisions in D1')
+  p.check('#memPin')
+  p.click('#memSave')
+  p.wait_for_selector('#memList summary:has-text("Pinned")')
   p.keyboard.press('Escape')
   select('alpha')
   assert p.input_value('#task')=='draft alpha' and 'answer 1' in p.inner_text('#thread')
+  p.keyboard.press('Control+Shift+P')
+  p.fill('#findCommand','readme')
+  assert p.inner_text('#commandList').strip()=='README.md'
+  p.press('#findCommand','Enter')
+  p.wait_for_selector('#editor:visible')
+  if w<760:p.click('#mobile [data-act=chat]')
   p.route('**/api/overview',lambda r:r.fulfill(json={'rows':[dict(rows[0],usd=1,spent=0.1,i=100,o=21,n=1,priced=1,first=130,elapsed=600,job='done')]}))
   budgets=[]
   def budget(r):
    budgets.append(r.request.post_data_json)
    r.fulfill(json={'ok':True})
   p.route('**/api/budget',budget)
-  p.click('main [data-act=usage]')
+  command('usage')
   p.click('#popup [data-act=board]')
   p.fill('.monthly input','2.5')
   p.click('.monthly button')
@@ -188,7 +214,8 @@ with sync_playwright() as pl:
   p.wait_for_function("!!JSON.parse(sessionStorage.getItem('orange-code-v1')).job")
   select('beta')
   p.fill('#task','edit README.md')
-  p.click('#mode')
+  assert p.inner_text('#mode')=='Agent'
+  p.once('dialog',lambda d:d.accept())
   p.click('#send')
   p.wait_for_selector('#thread :text("work 2")')
   select('alpha')
@@ -197,7 +224,7 @@ with sync_playwright() as pl:
   p.evaluate('sessionStorage.clear()')
   p.reload()
   p.wait_for_timeout(410)
-  p.click('main [data-act=keys]')
+  command('keys')
   p.wait_for_selector("#popup[open] #key-astra")
   assert p.locator('#popup input[type=password]').count()==2
   p.fill('#key-astra','sk-example')
@@ -205,7 +232,7 @@ with sync_playwright() as pl:
   p.wait_for_function("!document.querySelector('#popup').open && !document.querySelector('#key-astra').value")
   assert not p.input_value('#key-astra')
   p.route('**/api/metrics',lambda r:r.fulfill(json={'models':[{'model':'gemma','n':1,'i':32,'o':12,'cost':0.000007,'speed':12,'elapsed':1050,'first':50,'priced':1}],'recent':[]}))
-  p.click('main [data-act=usage]')
+  command('usage')
   p.wait_for_selector('.meter')
   assert '12 tok/s' in p.inner_text('#meters')
   p.route('**/api/compare',lambda r:r.fulfill(json={'prompt':'same','run':{'rows':[{'model':'GPT','complete':True,'first':100,'speed':30,'elapsed':250,'cost':0.003},{'model':'Grok','error':'http','status':403}]}}))
@@ -214,7 +241,7 @@ with sync_playwright() as pl:
   assert '30 token/s' in p.inner_text('#pair') and '403' in p.inner_text('#pair')
   p.click('#popup [data-act=close]')
   p.route('**/api/build',lambda r:r.fulfill(json={'html':'<h1>Demo</h1>','exit':0}))
-  p.click('main [data-act=toolsPanel]')
+  command('toolsPanel')
   p.click('[data-act=bundle]')
   assert p.frame_locator('#built').locator('h1').inner_text()=='Demo'
   p.click('[data-act=review]')
@@ -254,11 +281,11 @@ with sync_playwright() as pl:
   p.click('#tree button:first-child')
   editor=p.locator('#editor')
   editor.fill(editor.input_value().replace('Among','Hello'))
-  p.click('#mobile [data-tab=diff]' if w<760 else '.tabs [data-tab=diff]')
+  command('changes') if w<760 else p.click('.tabs [data-tab=diff]')
   assert 'Hello' in p.locator('#panel').inner_text()
   p.click('#mobile [data-tab=preview]' if w<760 else '.tabs [data-tab=preview]')
   assert 'Hello' in iframe.locator('h1').inner_text()
-  p.click('#mobile [data-act=mobileterm]' if w<760 else '#shell [data-act=term]')
+  command('mobileterm') if w<760 else p.click('#shell [data-act=term]')
   p.fill('#cmd','help')
   p.press('#cmd','Enter')
   assert 'Debian' in p.locator('#out').inner_text()

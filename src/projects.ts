@@ -137,7 +137,8 @@ export async function enrich(db: D1Database, b: any) {
   const shared = ['orchestrator', 'crew'].includes(b.model)
   const cachedAsk =
     b.cache === true && b.mode === 'ask' && !b.history && ['auto', 'workers'].includes(b.model)
-  const past = (await events(db, p.id, 60))
+  const [recent, record] = await Promise.all([events(db, p.id, 60), knowledge(db, p.id)])
+  const past = recent
     .filter((r) => !cachedAsk || !r.route?.startsWith('[cache] '))
     .filter((r) => !shared || (b.sha && r.sha === b.sha && !secretPattern.test(r.task + r.answer)))
   const score = (r: (typeof past)[number]) =>
@@ -145,7 +146,9 @@ export async function enrich(db: D1Database, b: any) {
   b.memory = {
     repo: p.repo,
     commit: b.sha,
-    notes: p.notes,
+    notes: [shared ? p.notes.slice(0, 600) : p.notes, relevantNotes(record.entries, words)]
+      .filter(Boolean)
+      .join('\n'),
     history: past
       .sort((a, b) => score(b) - score(a))
       .slice(0, 3)
@@ -181,4 +184,82 @@ export function chooseFiles(paths: string[], task: string, loaded: string[]) {
     .sort((a, b) => b.n - a.n)
     .slice(0, 3)
     .map((r) => r.p)
+}
+
+export type MemoryEntry = {
+  id: string
+  kind: 'Architecture' | 'Decision' | 'Milestone'
+  text: string
+  pinned: boolean
+  created: number
+  sha: string
+}
+export async function knowledge(db: D1Database, id: string) {
+  const row = await db
+    .prepare('SELECT value FROM settings WHERE key=?')
+    .bind('knowledge:' + id)
+    .first<string>('value')
+  return row
+    ? (JSON.parse(row) as { version: string; entries: MemoryEntry[] })
+    : { version: '', entries: [] as MemoryEntry[] }
+}
+export async function updateKnowledge(db: D1Database, b: any) {
+  const p = await project(db, b.project)
+  const prev = await knowledge(db, p.id)
+  const stale = 'Project memory changed. Reopen it before editing.'
+  if (b.version !== prev.version) throw Error(stale)
+  const entries = prev.entries
+  const i = entries.findIndex((x) => x.id === b.id)
+  if (b.id && i < 0) throw Error('Entry not found.')
+  if (b.op === 'delete' && i >= 0) entries.splice(i, 1)
+  else if (b.op === 'save') {
+    if (
+      typeof b.text !== 'string' ||
+      !b.text.trim() ||
+      b.text.length > 600 ||
+      secretPattern.test(b.text) ||
+      !['Architecture', 'Decision', 'Milestone'].includes(b.kind)
+    )
+      throw Error('Enter up to 600 characters without credentials.')
+    if (i < 0 && entries.length >= 40) throw Error('Remove an old entry before adding more than 40.')
+    const item: MemoryEntry = {
+      id: i < 0 ? crypto.randomUUID() : entries[i].id,
+      kind: b.kind,
+      text: b.text.trim(),
+      created: Date.now(),
+      pinned: b.pinned === true,
+      sha: /^[a-f0-9]{40}$/.test(b.sha) ? b.sha : '',
+    }
+    if (i >= 0) entries.splice(i, 1)
+    entries.unshift(item)
+    if (entries.filter((x) => x.pinned).length > 2) throw Error('Pin up to two entries per project.')
+  } else throw Error('Invalid memory action.')
+  const next = { version: crypto.randomUUID(), entries }
+  const key = 'knowledge:' + p.id
+  const result = prev.version
+    ? await db
+        .prepare("UPDATE settings SET value=? WHERE key=? AND json_extract(value,'$.version')=?")
+        .bind(JSON.stringify(next), key, prev.version)
+        .run()
+    : await db
+        .prepare('INSERT OR IGNORE INTO settings(key,value) VALUES(?,?)')
+        .bind(key, JSON.stringify(next))
+        .run()
+  if (result.meta.changes !== 1) throw Error(stale)
+  return next
+}
+export function relevantNotes(entries: MemoryEntry[], words: string[]) {
+  return entries
+    .map((entry) => ({
+      entry,
+      score: entry.pinned ? 100 : words.filter((w) => entry.text.toLowerCase().includes(w)).length,
+    }))
+    .filter((x) => x.score > 0)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 3)
+    .map(
+      ({ entry }) =>
+        '[' + entry.kind + (entry.sha ? ' @ ' + entry.sha.slice(0, 8) : '') + '] ' + entry.text,
+    )
+    .join('\n')
 }

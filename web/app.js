@@ -1,3 +1,6 @@
+import { intent } from './intent'
+import { commands } from './commands'
+import { memoryEditor } from './memory'
 import { openResearch } from './research'
 import { owner } from '../src/identity'
 import { center } from './center'
@@ -6,6 +9,8 @@ import { fleetDialog } from './fleet'
 import { chooseFiles } from '../src/projects'
 let projectToken = ''
 import {
+  Search,
+  Ellipsis,
   LogOut,
   KeyRound,
   PanelLeft,
@@ -54,6 +59,8 @@ import { marked } from 'marked'
 import sanitize from 'dompurify'
 import { clean, context } from '../src/core'
 const icons = {
+  Search,
+  Ellipsis,
   LogOut,
   KeyRound,
   PanelLeft,
@@ -130,6 +137,7 @@ let info = { models: [] },
   narrow = false,
   timer,
   mode = 'ask',
+  override = false,
   busy = false,
   previewTimer
 const sample = () => ({
@@ -261,6 +269,9 @@ const btn = (act, i, title, active = false) =>
   '</button>'
 function sidebar() {
   $('#repo').textContent = state.name
+  $('#quickName').textContent = state.repo?.split('/').pop() || 'Projects'
+  $('#quickName').title = state.repo || 'Choose a GitHub project'
+  const modifications = diff()
   $('#tree').innerHTML = state.paths
     .map(
       (path, i) =>
@@ -277,7 +288,7 @@ function sidebar() {
         '<em>' +
         escape(path) +
         '</em>' +
-        (Object.hasOwn(diff(), path) ? ' •' : '') +
+        (Object.hasOwn(modifications, path) ? ' •' : '') +
         '</button>',
     )
     .join('')
@@ -308,7 +319,7 @@ function sidebar() {
   if (state.project)
     $('#context').insertAdjacentHTML(
       'afterbegin',
-      '<button data-act="memory">' + icon('History') + escape(state.name) + ' · Memory</button>',
+      '<button data-act="memory">' + icon('History') + 'Memory</button>',
     )
   $('#note').textContent = state.repo
     ? state.repo +
@@ -368,17 +379,26 @@ function chat() {
           '</div>',
       )
       .join('') ||
-    '<div class="welcome"><div class="mark">❯<i>_</i></div><h1>What will you build?</h1><p>Ask about the project or request a change.</p>' +
+    '<div class="welcome"><div class="mark">❯<i>_</i></div><h1>' +
+      (state.project
+        ? 'What’s next for ' + escape(state.repo.split('/').pop()) + '?'
+        : 'What will you build?') +
+      '</h1><p>' +
+      (state.project
+        ? 'Ask about your code or switch to Agent to edit files.'
+        : 'Start with the sample or open a GitHub project.') +
+      '</p>' +
       tips
-        .map(
-          (t, i) =>
-            '<button class="suggest" data-tip="' +
-            i +
-            '">' +
-            icon(['ScanSearch', 'Paintbrush', 'Smartphone'][i]) +
-            t +
-            icon('ArrowUpRight') +
-            '</button>',
+        .map((t, i) =>
+          !publicDemo && (state.project || i !== 1)
+            ? ''
+            : '<button class="suggest" data-tip="' +
+              i +
+              '">' +
+              icon(['ScanSearch', 'Paintbrush', 'Smartphone'][i]) +
+              t +
+              icon('ArrowUpRight') +
+              '</button>',
         )
         .join('') +
       '</div>'
@@ -387,11 +407,10 @@ function chat() {
       'beforeend',
       '<div class="bubble"><b>Working…</b> <small>Reading context and generating a response</small></div>',
     )
-  el.scrollTop = el.scrollHeight
+  el.scrollTop = t.length || busy ? el.scrollHeight : 0
   $('#send').innerHTML = icon(busy ? 'Square' : 'ArrowUp')
   $('#send').title = busy ? 'Stop' : 'Send'
-  $('#mode').innerHTML =
-    icon(mode === 'edit' ? 'PenLine' : 'MessageSquare') + (mode === 'edit' ? 'Agent' : 'Ask')
+  routeDraft()
   sidebar()
 }
 function preview() {
@@ -505,7 +524,10 @@ function show(v) {
   layout.classList.remove('drawer', 'wide', 'termview', 'chatonly')
   layout.classList.toggle('work', v !== 'chat')
   all('#mobile button').forEach((b) =>
-    b.classList.toggle('active', (b.dataset.tab || b.dataset.act) === v),
+    b.classList.toggle(
+      'active',
+      (b.dataset.tab || b.dataset.act) === (['diff', 'mobileterm'].includes(v) ? 'commands' : v),
+    ),
   )
   if (v === 'mobileterm') {
     layout.classList.add('termview')
@@ -650,7 +672,13 @@ async function poll() {
             state.pr = d.pr.url
             thread().push({ text: 'Created draft PR · ' + d.pr.url })
           } else if (d.publishError) thread().push({ text: d.publishError })
-          else if (d.approved !== false && state.autoPR && state.repo && d.test?.exit === 0)
+          else if (
+            !state.job.inferredEdit &&
+            d.approved !== false &&
+            state.autoPR &&
+            state.repo &&
+            d.test?.exit === 0
+          )
             await createPR()
         }
         break
@@ -738,14 +766,60 @@ async function ask(body) {
     chat()
   }
 }
+function routeDraft() {
+  if (publicDemo) return 'ask'
+  const draft = $('#task').value
+  const route = override || busy ? mode : intent(draft)
+  if (!busy) mode = route === 'edit' ? 'edit' : 'ask'
+  const label = {
+    ask: 'Ask',
+    edit: 'Agent',
+    plan: 'Plan',
+    deep: 'Deep',
+    research: 'Web',
+    media: 'Media',
+    ocr: 'OCR',
+  }[route]
+  const button = $('#mode')
+  button.innerHTML = icon(mode === 'edit' ? 'PenLine' : 'MessageSquare') + label
+  button.title = (override ? 'Manual' : 'Auto') + ' · ' + label + ' · Tap to switch'
+  button.dataset.route = route
+  if (!busy) {
+    $('#send').title =
+      {
+        edit: 'Run agent',
+        media: 'Open AI Studio',
+        ocr: 'Open OCR',
+        deep: 'Open Deep Research',
+        research: 'Open Standard research',
+        plan: 'Request a plan',
+      }[route] || 'Send'
+    syncModel()
+  }
+  return route
+}
 async function send() {
   if (busy) {
     controller?.abort()
     if (state.job) await api('job', { id: state.job.id, cancel: true })
     return
   }
-  const task = $('#task').value.trim()
+  let task = $('#task').value.trim()
   if (!task) return $('#task').focus()
+  const route = routeDraft()
+  if (route === 'research' || route === 'deep') {
+    if (task.length > 3000) return toast('Shorten the private question to 3,000 characters.')
+    openResearch(dialog, popup, api, state.project, route === 'deep' ? 'deep' : 'auto')
+    $('#question').value = task
+    return
+  }
+  if (route === 'media' || route === 'ocr') return media()
+  if (route === 'plan')
+    task = 'Provide a read-only implementation plan with steps, risks and validation.\n' + task
+  const inferredEdit = route === 'edit' && !override
+  if (inferredEdit && !confirm('Run Agent to edit workspace files? No pull request will be created.'))
+    return
+  override = false
   if (publicDemo) {
     let text = 'This browser demo understands **orange**, **mobile** and **reset**.'
     if (/restore|reset/i.test(task)) {
@@ -804,6 +878,7 @@ async function send() {
       throw Error('Open files in a non-archived repo first.')
     const before = JSON.stringify(state.files)
     const publish =
+      !inferredEdit &&
       state.autoPR &&
       state.repo &&
       info.github &&
@@ -838,7 +913,7 @@ async function send() {
       return await ask(payload)
     }
     const { id } = await api('run', payload)
-    state.job = { id, before }
+    state.job = { id, before, inferredEdit }
     localStorage.setItem(lastKey(), id)
     save()
     await poll()
@@ -1436,8 +1511,19 @@ function park() {
     pollVersion++
     busy = false
   }
-  if (state.project) projectTabs.set(state.project, { state, draft: $('#task').value })
-  else if (
+  if (state.project) {
+    projectTabs.delete(state.project)
+    projectTabs.set(state.project, {
+      state,
+      draft: $('#task').value,
+      mode,
+      manualModel,
+      override,
+      model: $('#model').value,
+      logs,
+      tab,
+    })
+  } else if (
     Object.keys(diff()).length &&
     !confirm('Switching projects closes current files. Have you downloaded your ZIP?')
   )
@@ -1475,6 +1561,10 @@ async function projects() {
       (p) =>
         (!activeOnly || active(p)) && p.repo.toLowerCase().includes(search.value.trim().toLowerCase()),
     )
+    const recent = [state.project, ...Array.from(projectTabs.keys()).reverse()]
+    const rank = (p) =>
+      recent.includes(p.id) ? recent.indexOf(p.id) : active(p) ? recent.length : recent.length + 1
+    visible.sort((a, b) => rank(a) - rank(b))
     list.replaceChildren()
     total.textContent = visible.length + ' / ' + rows.length + ' project'
     for (const p of visible) {
@@ -1484,11 +1574,12 @@ async function projects() {
       btn.innerHTML =
         icon('GitBranch') +
         '<span><b>' +
-        escape(p.repo.slice(6)) +
+        escape(p.repo.split('/').pop()) +
         '</b><small>' +
         escape(p.branch) +
         ' · ' +
         (p.private ? 'Private' : 'Public') +
+        (p.id === state.project ? ' · Current' : projectTabs.has(p.id) ? ' · Open' : '') +
         (p.archived ? ' · Archive' : '') +
         (p.pushed ? ' · Push ' + new Date(p.pushed).toLocaleString('en-US') : '') +
         '</small><span class="jobTags">' +
@@ -1513,7 +1604,11 @@ async function projects() {
     }
   }
   search.oninput = draw
+  search.onkeydown = (e) => {
+    if (e.key === 'Enter' && search.value.trim()) list.querySelector('button')?.click()
+  }
   draw()
+  if (!mobile()) search.focus()
   if (!list.childElementCount) total.textContent = 'No projects'
   async function refresh() {
     if (!popup.open || !list.isConnected) return
@@ -1547,14 +1642,18 @@ async function openProject(p, refresh = false) {
     const previous = projectTabs.get(p.id)
     let data,
       warning = ''
-    const restore =
-      !refresh && previous?.state.repo === project.repo && (!!previous.state.sha || !!previous.state.job)
+    const restore = !refresh && previous?.state.repo === project.repo
     if ((!restore && state.project !== p.id) || refresh) {
       try {
         data = await api('github', { method: 'tree', repo: project.repo, projectId: p.id })
       } catch (e) {
         warning = e.message + ' · No code loaded. Ask about project notes.'
       }
+    }
+    if (!refresh && state.project === p.id) {
+      popup.close()
+      show('chat')
+      return
     }
     if (!popup.open || (!$('#projectList') && !$('#notes')) || !park()) return
     if (refresh || state.project !== p.id) {
@@ -1574,7 +1673,7 @@ async function openProject(p, refresh = false) {
           repo: project.repo,
           project: p.id,
           ...cacheDefaults(project),
-          name: project.repo.slice(6),
+          name: project.repo.split('/').pop(),
           base: project.branch,
           sha: '',
           paths: [],
@@ -1590,13 +1689,19 @@ async function openProject(p, refresh = false) {
       }
     } else $('#task').value = projectTabs.get(p.id)?.draft || ''
     state.archived = project.archived
-    mode = 'ask'
-    manualModel = false
-    $('#model').value = 'workers'
+    mode = restore ? previous.mode : 'ask'
+    override = restore && previous.override
+    manualModel = restore && previous.manualModel
+    $('#model').value = restore ? previous.model : 'workers'
+    if (restore) {
+      logs = previous.logs
+      $('#out').textContent = logs
+    }
+    $('#task').dispatchEvent(new Event('input'))
     popup.close()
     show('chat')
     chat()
-    desk('preview')
+    desk(restore ? previous.tab : 'preview')
     save()
     if (state.job) {
       busy = true
@@ -1659,23 +1764,20 @@ async function syncNow() {
   await projects()
   toast('Synced ' + data.count + ' repo')
 }
-async function memory() {
-  const { project, events, vector } = await api('project', { id: state.project })
+async function memory(latest = '') {
+  const active = state
+  const {
+    project,
+    events,
+    vector,
+    knowledge = { version: '', entries: [] },
+  } = await api('project', { id: state.project })
+  if (active !== state) return
   dialog(
-    'Memory · ' + escape(project.repo.slice(6)),
-    '<label>Architecture and conventions<textarea id="notes" maxlength="4000" placeholder="Stack, deployment rules and scope…"></textarea></label><p>Notes and relevant history accompany prompts for this project only.</p><div class="row"><button class="primary" data-act="saveNotes">Save</button><button data-act="refreshRepo">Reload repository</button><button data-act="connect">PR settings</button></div><article class="meter"><b>Vectorize memory</b><p id="vectorInfo"></p><p>Store up to 24 open file excerpts and 8 exchanges in D1 and send embeddings to Vectorize.</p><button data-act="indexFiles">Reindex</button><button data-act="forgetIndex">Clear index</button></article><p>Last 20 requests</p>' +
-      events
-        .map(
-          (ev) =>
-            '<details><summary>' +
-            escape(ev.task.slice(0, 100)) +
-            '</summary><pre>' +
-            escape(ev.task + '\n' + ev.answer) +
-            '</pre></details>',
-        )
-        .join('') +
-      '<p id="err"></p>',
+    'Memory · ' + escape(project.repo.split('/').pop()),
+    '<section id="memoryEditor"></section><details id="conventions"><summary>Project instructions</summary><label>Architecture and conventions<textarea id="notes" maxlength="4000" placeholder="Stack, deployment rules and scope…"></textarea></label><p>Notes and relevant history accompany prompts for this project only.</p><div class="row"><button class="primary" data-act="saveNotes">Save</button><button data-act="refreshRepo">Reload repository</button><button data-act="connect">PR settings</button></div></details><details><summary>Repository index</summary><article class="meter"><b>Vectorize memory</b><p id="vectorInfo"></p><p>Store up to 24 open file excerpts and 8 exchanges in D1 and send embeddings to Vectorize.</p><button data-act="indexFiles">Reindex</button><button data-act="forgetIndex">Clear index</button></article></details><p id="err"></p>',
   )
+  memoryEditor($('#memoryEditor'), api, project.id, knowledge, events, state.sha, latest)
   $('#notes').value = project.notes
   $('#vectorInfo').textContent = !vector?.enabled
     ? 'Disconnected'
@@ -1722,7 +1824,11 @@ async function changeIndex(clear) {
 }
 function media(file) {
   if (busy) return toast('Wait for the current answer or switch projects.')
+  const draft = $('#task').value.trim()
+  const kind = intent(draft)
   studio({
+    prompt: kind === 'media' || kind === 'ocr' ? draft : '',
+    ocr: kind === 'ocr',
     dialog,
     api,
     popup,
@@ -1738,6 +1844,7 @@ function media(file) {
       el.value = combined.slice(0, 4800)
       if (combined.length > 4800) toast('Reference shortened to fit the prompt.')
       popup.close()
+      override = true
       mode = 'edit'
       chat()
       show('chat')
@@ -1788,7 +1895,18 @@ function launch(initial = 'home') {
     initial,
   )
 }
+const lastAnswer = () => thread().findLast((m) => !m.user)?.text
 const actions = {
+  commands: () =>
+    commands({ dialog, popup, state, icon, latest: lastAnswer(), mobile: mobile(), publicDemo }),
+  changes: () => show('diff'),
+  copyLatest: async () => {
+    const answer = lastAnswer()
+    if (!answer) return
+    await navigator.clipboard.writeText(answer)
+    toast('Answer copied')
+  },
+  rememberLatest: () => memory(lastAnswer()),
   center: () => launch(),
   documents: () => launch('docs'),
   media: () => media(),
@@ -1869,10 +1987,13 @@ const actions = {
   send,
   pr: createPR,
   mode: () => {
-    mode = mode === 'ask' ? 'edit' : 'ask'
+    const route = $('#mode').dataset.route
+    mode = route === 'ask' ? 'edit' : 'ask'
+    override = true
     chat()
   },
   new: () => {
+    override = false
     if (thread().length) {
       state.threads.push([])
       state.current = state.threads.length - 1
@@ -1888,7 +2009,7 @@ const actions = {
   upload: () =>
     dialog(
       'Attach',
-      '<button class="primary" data-act="media">Images, video, audio and OCR</button> <button data-act="codeFiles">Source file</button> <button data-act="documents">Documents, Figma and voice</button><p>Drop a video or paste an image into chat.</p>',
+      '<button class="primary" data-act="media">Images, video, audio and OCR</button> <button data-act="autoWeb">Standard research</button> <button data-act="deepResearch">Deep Research</button> <button data-act="researchLibrary">Library</button> <button data-act="codeFiles">Source file</button> <button data-act="documents">Documents, Figma and voice</button><p>Drop a video or paste an image into chat.</p>',
     ),
   codeFiles: () => {
     popup.close()
@@ -2004,7 +2125,7 @@ const actions = {
   help: () =>
     dialog(
       'Orange Code',
-      '<p>Find a repo in Projects. Save decisions in Memory. Choose <b>Ask</b> to read code, or switch to <b>Agent</b> to create patches and run tests. Open files to include them in context.</p><p>Preview combines open HTML, CSS and JS in a sandboxed iframe. Terminal runs in isolation.</p><p>Use Ctrl or Cmd + K for a new task and Ctrl or Cmd + S to download a ZIP.</p><button data-act="download" class="primary">Download open files</button>',
+      '<p>Find a repo in Projects. Save decisions in Memory. Choose <b>Ask</b> to read code, or switch to <b>Agent</b> to create patches and run tests. Open files to include them in context.</p><p>Preview combines open HTML, CSS and JS in a sandboxed iframe. Terminal runs in isolation.</p><p>Use Ctrl or Cmd + Shift + P to find commands and files, Ctrl or Cmd + K for a new task and Ctrl or Cmd + S to download a ZIP.</p><button data-act="download" class="primary">Download open files</button>',
     ),
   board,
   usage: dashboard,
@@ -2096,6 +2217,7 @@ document.addEventListener('click', async (ev) => {
         $('#task').value = tips[tip]
         return send()
       }
+      override = true
       mode = tip === '1' ? 'edit' : 'ask'
       $('#task').value = tips[tip]
       chat()
@@ -2109,6 +2231,8 @@ document.addEventListener('click', async (ev) => {
   }
 })
 $('#task').oninput = (e) => {
+  if (!e.target.value) override = false
+  routeDraft()
   e.target.style.height = 'auto'
   e.target.style.height = e.target.scrollHeight + 'px'
 }
@@ -2119,6 +2243,12 @@ $('#task').onkeydown = (e) => {
   }
 }
 document.onkeydown = (e) => {
+  if (!popup.open && (e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'p') {
+    e.preventDefault()
+    actions.commands()
+    return
+  }
+  if (!popup.open && e.key === 'Escape') layout.classList.remove('drawer', 'wide', 'chatonly')
   if (!popup.open && (e.ctrlKey || e.metaKey) && ['k', 's'].includes(e.key)) {
     e.preventDefault()
     if (!busy) actions[e.key === 'k' ? 'new' : 'download']()

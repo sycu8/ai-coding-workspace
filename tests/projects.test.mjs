@@ -3,7 +3,16 @@ import assert from 'node:assert/strict'
 import { build } from 'esbuild'
 import { readFileSync } from 'node:fs'
 import { Miniflare } from 'miniflare'
-import { upsert, events, enrich, remember, chooseFiles, sync } from '../src/projects.ts'
+import {
+  knowledge,
+  updateKnowledge,
+  upsert,
+  events,
+  enrich,
+  remember,
+  chooseFiles,
+  sync,
+} from '../src/projects.ts'
 const result = await build({
   stdin: {
     contents:
@@ -358,4 +367,55 @@ test('Workers Smart uses separate planning, editing and review models and stays 
   )
   assert.equal(result.updated['index.html'], '<html>Continue</html>')
   assert.equal(result.approved, true)
+})
+
+test('Long-term entries are scoped to the stable repository ID and protected against stale writes', async () => {
+  const mf = new Miniflare({
+    modules: true,
+    script: "export default {fetch(){return new Response('ok')}}",
+    d1Databases: ['DB'],
+  })
+  try {
+    const db = await mf.getD1Database('DB')
+    for (const sql of readFileSync('schema.sql', 'utf8').trim().split('\n')) await db.prepare(sql).run()
+    for (let i of ['1', '2'])
+      await db
+        .prepare(upsert)
+        .bind(i, 'sycu8/repo' + i, 'main', 0, 0)
+        .run()
+
+    let record = await knowledge(db, '1')
+    const save = (text, extra = {}) =>
+      updateKnowledge(db, {
+        project: '1',
+        version: record.version,
+        op: 'save',
+        kind: 'Decision',
+        text,
+        ...extra,
+      })
+    record = await save('Prefer D1', { pinned: true })
+    const first = record.entries[0].id
+    await assert.rejects(save('Overwrite', { version: '' }), /changed/)
+    await assert.rejects(save('sk-' + 'a'.repeat(24)), /credentials/)
+    record = await save('Store session records', { kind: 'Architecture' })
+    record = await save('Launch billing', { kind: 'Milestone' })
+    record = await save('Always lint', { pinned: true })
+    await assert.rejects(save('Another pin', { pinned: true }), /two entries/)
+    assert.deepEqual((await knowledge(db, '2')).entries, [])
+    await db.prepare(upsert).bind('1', 'sycu8/renamed', 'main', 0, 0).run()
+    const b = { project: '1', repo: 'sycu8/renamed', task: 'review session', history: '' }
+    await enrich(db, b)
+    assert.match(b.memory.notes, /D1/)
+    assert.match(b.memory.notes, /session/)
+    assert.doesNotMatch(b.memory.notes, /billing/)
+    record = await save('Prefer SQL', { id: first, pinned: true })
+    assert.equal(record.entries.length, 4)
+    record = await save('', { op: 'delete', id: first })
+    assert.equal((await knowledge(db, '1')).entries.length, 3)
+    const race = await Promise.allSettled([save('left'), save('right')])
+    assert.equal(race.filter((x) => x.status === 'fulfilled').length, 1)
+  } finally {
+    await mf.dispose()
+  }
 })
