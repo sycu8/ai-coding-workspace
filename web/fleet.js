@@ -1,11 +1,12 @@
 export function fleetDialog(dialog, popup) {
   dialog(
     'Cloudflare · Workers and Pages',
-    `<label>Cloudflare API token<input type="password" autocomplete="off" id="cloudKey"></label><p>List apps with Workers Scripts and Pages read permissions. Rollback requires write access.</p><button class="primary" id="inventory">Load list</button>
+    `<label>Cloudflare API token<input type="password" autocomplete="off" id="cloudKey"></label><label>Account ID (optional)<input id="fleetAccount" placeholder="Workspace account by default" autocomplete="off" maxlength="32"></label><p>Other accounts are read-only. List apps with Workers Scripts and Pages read permissions. Rollback requires write access.</p><button class="primary" id="inventory">Load list</button>
  <p id="cloudStatus" role="status"></p><input id="cloudSearch" type="search" placeholder="Find apps…" hidden><div id="cloudList"></div>`,
   )
   const $ = (s) => popup.querySelector(s),
     key = $('#cloudKey'),
+    account = $('#fleetAccount'),
     btn = $('#inventory'),
     status = $('#cloudStatus'),
     box = $('#cloudList'),
@@ -16,13 +17,23 @@ export function fleetDialog(dialog, popup) {
     parent.append(el)
     return el
   }
-  let items = []
+  let items = [],
+    readOnly = false
+  function clear() {
+    items = []
+    box.replaceChildren()
+    status.textContent = ''
+    search.hidden = true
+    search.value = ''
+  }
+  account.oninput = key.oninput = clear
   async function run(button, body, render) {
     if (!key.value.trim()) {
       status.textContent = 'Enter a token first.'
       return
     }
-    button.disabled = true
+    if (body.op === 'list') clear()
+    key.disabled = account.disabled = button.disabled = true
     status.textContent = 'Connecting to Cloudflare…'
     try {
       const r = await fetch('/api/fleet', {
@@ -31,9 +42,9 @@ export function fleetDialog(dialog, popup) {
         headers: {
           'Content-Type': 'application/json',
           'X-Orange': '1',
-          'X-Deploy-Token': key.value.trim(),
+          'X-Deploy-Token': key.value.trim().replace(/^Bearer\s+/i, ''),
         },
-        body: JSON.stringify(body),
+        body: JSON.stringify({ ...body, account: account.value.trim() }),
       })
       const data = await r.json()
       if (!r.ok) throw Error(data.error || 'Could not load apps.')
@@ -41,10 +52,9 @@ export function fleetDialog(dialog, popup) {
       status.textContent = ''
       render(data)
     } catch (e) {
-      status.textContent =
-        e.message + (body.op === 'rollback' ? ' Check history before retrying.' : '')
+      status.textContent = e.message + (body.op === 'rollback' ? ' Check history before retrying.' : '')
     } finally {
-      button.disabled = false
+      key.disabled = account.disabled = button.disabled = false
     }
   }
   function history(item, button) {
@@ -124,6 +134,7 @@ export function fleetDialog(dialog, popup) {
         (item.kind === 'worker' ? 'Worker' : 'Pages') +
           (item.updated ? ' · ' + new Date(item.updated).toLocaleString('en-US') : ''),
       )
+      if (readOnly) continue
       const button = element(card, 'button', 'Deployment history')
       button.onclick = () => history(item, button)
     }
@@ -131,9 +142,11 @@ export function fleetDialog(dialog, popup) {
   search.oninput = draw
   btn.onclick = () =>
     run(btn, { op: 'list' }, (r) => {
+      readOnly = !!r.readOnly
       items = r.items
       status.textContent =
-        items.length + ' apps' + (r.errors.length ? ' · Unavailable ' + r.errors.join(', ') : '')
+        (items.length || !r.errors.length ? items.length + ' apps' : 'Could not load apps') +
+        (r.errors.length ? ' · ' + r.errors.join(' · ') : '')
       draw()
     })
 }

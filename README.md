@@ -46,7 +46,9 @@ Each GitHub repository gets its own project. Pick a file and try a focused reque
 
 ## Workers AI routing
 
-**Workers AI · Smart** uses local rules to avoid a paid classification request. Ask defaults to Workers AI. In Agent mode with both provider keys saved, **GPT + Grok** uses GPT-6.3 Astra to plan, Grok 4.7 to edit and Gemma to review. Quota errors can hand the task to the other provider before falling back to Workers AI. A manual selection takes priority. Choose **Workers AI · Smart** for Gemma planning and review with GLM edits. On a quota error before output starts, GLM or Granite can fall back to Gemma. Select **Auto · All providers** to make configured external providers available for supported tasks.
+**Workers AI · Smart** uses local rules to avoid a paid classification request. Ask defaults to Workers AI. In Agent mode with both provider keys saved, **GPT + Grok** uses GPT-6.3 Astra to plan, Grok 4.7 to edit and Gemma to review. Quota errors can hand the task to the other provider before falling back to Workers AI. A manual selection takes priority. Choose **Workers AI · Smart** for Gemma planning and review with GLM edits. On a quota error before output starts, GLM or Granite can fall back to Gemma. Select **Auto · Adaptive (all providers)** to make configured external providers available for supported tasks.
+
+**Adaptive routing** applies to Auto. Clef 2 classifies the task when external keys are available. Simple tasks prefer Workers AI. Hard tasks prefer available external models. Planning and coding share one classification. Ranking uses priced project calls for the same task type over the last seven days within the current Vietnam billing month. It requires at least three completed samples per candidate and at least two eligible candidates including the default. It weighs cost, latency and ratings at 50/30/20 for simple tasks and 25/30/45 for hard tasks. Ask latency includes time to first token when available. Missing telemetry keeps the default. Quota failover still applies.
 
 | Task | Default model | USD / million input | USD / million output |
 | --- | --- | ---: | ---: |
@@ -58,7 +60,19 @@ Each GitHub repository gets its own project. Pick a file and try a focused reque
 
 These are routing defaults, not benchmark results. Use the [cost estimator](https://workspace.orangecloud.vn/#cost) for list-price estimates. Image tokens, reasoning, retries and additional agent steps affect total usage. Check [Cloudflare rates](https://developers.cloudflare.com/workers-ai/platform/pricing/) and the model cards for current pricing. Review OCR output against the original, especially for numbers and tables.
 
+## Cloudflare inventory and media
+
+Paste a Cloudflare API token with Workers Scripts Read and/or Pages Read. Both raw tokens and the Bearer prefix work. The workspace account is selected by default. For a different account, supply its 32-character account ID for read-only inventory. The list shows partial results and separate permission errors. Deployment changes remain restricted to the workspace account.
+
+Media previews use multipart JPEG and WAV uploads. Access, origin, size and format checks still apply. If Cloudflare challenges an upload, keep the dialog open, open the workspace in a separate tab and retry. The app does not automatically resend media.
+
 ## Context compression and semantic cache
+
+To opt all existing projects into semantic caching once, run the following statement in the workspace D1 database. It replaces existing cache choices. Users can change their project preferences afterward.
+
+```sql
+INSERT OR REPLACE INTO settings(key,value) SELECT 'cacheMode:'||id,'semantic' FROM projects;
+```
 
 Open **Control center → Cache and MCP**. Compression is on by default. Ask can narrow long files around explicit identifiers, marking omitted lines and keeping nearby declarations. Broad requests keep the normal context window. Compression removes repeated prose and duplicate memory entries. Edit requests keep original source windows. The response label reports removed characters, not billed tokens. Disable compression when examining distant dependencies.
 
@@ -69,6 +83,8 @@ Newly synced projects default to semantic and exact caching. Existing projects r
 Control center → Costs shows cache performance by repository for today, 7 days or 30 days in Vietnam time. Hit rate counts exact and semantic hits divided by eligible lookups. Reused tokens sum original provider input and output usage once per hit. Hits missing either count contribute only to hit rate. Embedding tokens are separate. These figures do not predict the exact size or price of a fresh generation.
 
 ## Workers AI savings
+
+The cache report estimates avoided generation USD by the model that produced the original response. It uses recorded provider costs where available or configured rates and original usage. Net savings subtract reported automatic lookup embedding costs, including misses. Missing pricing or embedding usage hides the net figure. Older records are never backfilled with guessed model names. Keep this estimate separate from comparative Workers AI savings.
 
 Open **Control center → Costs** in the private workspace. Compare the last 24 hours across the workspace or this month's project calls in Vietnam time. These periods overlap. Switch between Grok 4.7 and GPT-6.3 Astra without sending prompts or making any model requests.
 

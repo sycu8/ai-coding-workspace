@@ -1,3 +1,10 @@
+# Orange Code v1.5.0
+
+- Route Auto requests by complexity, recent cost, latency and ratings. Preserve explicit model choices and quota failover.
+- Show estimated USD savings by model, separate embedding overhead and flag incomplete coverage. Existing projects can enable semantic caching in one D1 statement.
+- Fix Pages pagination, support read-only inventory for a selected account and diagnose Workers and Pages permissions separately.
+- Send binary image and audio previews. Distinguish Cloudflare challenges from expired sessions and preserve the preview for a manual retry.
+
 # Orange Code v1.4.0
 
 - Narrow long Ask context around requested identifiers, remove duplicate memory and report character reductions.

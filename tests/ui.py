@@ -15,11 +15,12 @@ with sync_playwright() as pl:
   assert p.evaluate("document.querySelector('#popup').scrollWidth <= document.querySelector('#popup').clientWidth+1")
   finance={'stats':{'n':0,'priced':0,'spent':None},'models':[],'tasks':[],'savings':{'rates':{'grok':[2,6],'astra':[8,40]},'daily':[{'model':'glm','i':1000,'o':500,'n':1,'skipped':2,'spent':0.00026}],'monthly':[]}}
   finance['history']=[dict(repo='demo/repo',day='2026-12-18',n=1,priced=1,i=1000,o=500,total=0.003,workers=0.00026),dict(repo='demo/other',day='2026-12-17',n=1,priced=1,i=0,o=0,total=0.002,workers=0)]
-  finance['cacheStats']=dict(today=42,rows=[dict(repo='demo/repo',date=42,exact=1,semantic=1,miss=2,input=1234,output=10,unmetered=1,embeddings=5,unknownEmbeddings=0),dict(repo='demo/other',date=30,exact=0,semantic=0,miss=4,input=0,output=0,unmetered=0,embeddings=0,unknownEmbeddings=0)])
+  finance['cacheStats']=dict(today=42,rows=[dict(repo='demo/repo',date=42,exact=1,semantic=1,miss=2,grokTicks=10000000,grokHits=2,input=1234,output=10,unmetered=0,embeddings=5,unknownEmbeddings=0),dict(repo='demo/other',date=30,exact=0,semantic=0,miss=4,input=0,output=0,unmetered=0,embeddings=0,unknownEmbeddings=0)])
   p.route('**/api/finance',lambda r:r.fulfill(json=finance))
   p.click('[data-section=cost]')
   report=p.locator('.cacheReport')
   assert '25.0%' in report.inner_text() and '1,244 tokens reused' in report.inner_text()
+  assert 'Grok 4.7' in report.inner_text() and 'Net savings $0.00099994' in report.inner_text()
   report.locator('select').last.select_option('1')
   assert '50.0%' in report.inner_text()
   report.locator('select').first.select_option('demo/other')
@@ -63,7 +64,11 @@ with sync_playwright() as pl:
     subprocess.run(['ffmpeg','-loglevel','error','-f','lavfi','-i','testsrc2=size=240x320:rate=10:duration=3','-f','lavfi','-i','sine=frequency=440:duration=3','-c:v','libvpx','-threads','2','-c:a','libopus',video],check=True)
     seen=[]
     def inspect(r):
-     seen.append(r.request.post_data_json)
+     assert 'multipart/form-data' in r.request.headers['content-type']
+     seen.append(r.request.post_data_buffer)
+     if len(seen)==2:
+      r.fulfill(status=403,content_type='text/html',headers={'cf-mitigated':'challenge','cf-ray':'demo-ray'},body='Verify')
+      return
      r.fulfill(json={'answer':'Test media output','transcript':'Voice'})
     p.route('**/api/media',inspect)
     p.click('[data-act=upload]')
@@ -75,7 +80,7 @@ with sync_playwright() as pl:
     p.check('#audio')
     p.click('#inspect')
     p.wait_for_selector('#useResult:visible',timeout=6000)
-    assert seen[0]['image'].startswith('data:image/jpeg;base64,/9j/') and seen[0]['audio'].startswith('UklGR')
+    assert b'preview.jpg' in seen[0] and b'sample.wav' in seen[0]
     p.click('#useResult')
     assert 'Test media output' in p.input_value('#task')
     p.fill('#task','')
@@ -85,6 +90,13 @@ with sync_playwright() as pl:
     p.set_input_files('#sourceFile',{'name':'test.png','mimeType':'image/png','buffer':p.screenshot()})
     p.wait_for_selector('#sheet:visible')
     assert not p.is_visible('#speech')
+    p.click('#inspect')
+    p.wait_for_selector('#err a')
+    assert 'demo-ray' in p.inner_text('#err') and 'Session expired' not in p.inner_text('#err')
+    assert p.is_visible('#sheet') and p.is_enabled('#inspect')
+    p.click('#inspect')
+    p.wait_for_selector('#useResult:visible')
+    assert len(seen)==3 and b'preview.jpg' in seen[2]
     p.keyboard.press('Escape')
   if name=='Desktop':
    p.route('**/api/apps',lambda r:r.fulfill(body='[]',content_type='application/json'))
@@ -96,7 +108,7 @@ with sync_playwright() as pl:
    p.route('**/api/fleet',inventory)
    p.click('#personal [data-act=apps]')
    p.click('[data-act=fleet]')
-   p.fill('#cloudKey','dummy')
+   p.fill('#cloudKey','Bearer dummy')
    p.click('#inventory')
    p.click('#cloudList .meter button')
    p.click('#cloudList button:has-text("bbbbbbbb")')

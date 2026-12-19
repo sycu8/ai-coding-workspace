@@ -371,7 +371,7 @@ export function cacheReport(box, data, { add, panel }) {
         r.date > data.today - Number(period.value) &&
         r.date <= data.today,
     )
-    const sum = (k) => rows.reduce((n, r) => n + r[k], 0)
+    const sum = (k) => rows.reduce((n, r) => n + (r[k] ?? 0), 0)
     const hits = sum('exact') + sum('semantic'),
       total = hits + sum('miss')
     if (!total) {
@@ -401,6 +401,43 @@ export function cacheReport(box, data, { add, panel }) {
         ' misses',
     )
     add(result, 'strong', fmt(sum('input') + sum('output')) + ' tokens reused')
+    const names = {
+      grok: 'Grok 4.7',
+      astra: 'GPT-6.3 Astra',
+      glm: 'GLM 4.7 Flash',
+      gemma: 'Gemma 4',
+      granite: 'Granite Micro',
+    }
+    const money = (v) => '$' + v.toFixed(8)
+    const byModel = Object.entries(names)
+      .map(([model, name]) => ({ name, hits: sum(model + 'Hits'), usd: sum(model + 'Ticks') / 1e10 }))
+      .filter((m) => m.hits)
+      .sort((a, b) => b.usd - a.usd)
+    const gross = byModel.reduce((s, m) => s + m.usd, 0)
+    const missing = hits - byModel.reduce((s, m) => s + m.hits, 0)
+    const overhead = (sum('embeddings') * 0.0118) / 1e6
+    add(result, 'h4', 'Estimated USD saved by model')
+    for (const m of byModel) {
+      const line = add(result, 'div', '', 'costLine')
+      add(line, 'span', m.name + ' · ' + fmt(m.hits) + ' hits')
+      add(line, 'b', money(m.usd))
+      const bar = add(result, 'progress')
+      bar.setAttribute('aria-label', m.name + ' share of gross savings')
+      bar.max = gross || 1
+      bar.value = m.usd
+    }
+    if (missing) add(result, 'p', fmt(missing) + ' hits without model pricing excluded.')
+    add(result, 'p', 'Gross ' + money(gross) + ' · Recorded embeddings ' + money(overhead))
+    if (!missing && !sum('unknownEmbeddings'))
+      add(
+        result,
+        'strong',
+        gross >= overhead
+          ? 'Net savings ' + money(gross - overhead)
+          : 'Net extra cost ' + money(overhead - gross),
+      )
+    else add(result, 'p', 'Net savings unavailable until pricing and embedding usage are complete.')
+
     add(
       result,
       'p',

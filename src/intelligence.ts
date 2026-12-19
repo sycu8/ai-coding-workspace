@@ -1,21 +1,39 @@
 import { statsQuery, day, sourceTokens, type SourceTokens } from './cache-stats'
-import { comparisonRates } from './core'
+import { price, comparisonRates } from './core'
 import { ratings, answers, put } from './records'
 import { secretPattern } from './projects'
 import { month, historyStart } from './monitor'
 export { compress } from './compact'
-export async function selectModel(db: D1Database, keys: string[], fallback: string) {
+export async function selectModel(
+  db: D1Database,
+  keys: string[],
+  fallback: string,
+  mode = 'ask',
+  hard = false,
+) {
   if (keys.length < 2) return fallback
+  const since = Math.max(month(), Date.now() - 7 * 86400000)
   const rows = await db
     .prepare(
-      `SELECT model,COUNT(*) n,AVG(elapsed) ms,AVG(cost) price,(SELECT AVG(rating) FROM ${ratings} WHERE model=u.model AND created>=?) quality FROM project_usage u WHERE created>=? AND mode IN ('plan','ask','edit') AND cost IS NOT NULL GROUP BY model HAVING COUNT(*)>=3`,
+      `SELECT model,COUNT(*) n,AVG(elapsed) ms,AVG(first) ttft,AVG(cost) price,
+    (SELECT AVG(rating) FROM ${ratings} WHERE model=u.model AND created>=?) quality
+    FROM project_usage u WHERE created>=? AND mode=? AND cost>=0 AND elapsed>0 AND output>0
+    GROUP BY model HAVING COUNT(*)>=3`,
     )
-    .bind(month(), month())
+    .bind(since, since, mode)
     .all<any>()
   const all = rows.results.filter((r) => keys.includes(r.model))
-  if (all.length < 2) return fallback
-  const score = (r: any) => r.ms / 1000 + 100 * r.price + (5 - (r.quality ?? 3)) * 2
-  return all.sort((a, b) => score(a) - score(b))[0].model
+  if (all.length < 2 || !all.some((r) => r.model === fallback)) return fallback
+  const latency = (r: any) => (mode === 'ask' && r.ttft != null ? 0.6 * r.ttft + 0.4 * r.ms : r.ms)
+  const slowest = Math.max(...all.map(latency), 1),
+    highest = Math.max(...all.map((r) => r.price), 1e-9)
+  const score = (r: any) =>
+    ((hard ? 0.25 : 0.5) * r.price) / highest +
+    (0.3 * latency(r)) / slowest +
+    ((hard ? 0.45 : 0.2) * (5 - (r.quality ?? 3))) / 4
+  return all.sort(
+    (a, b) => score(a) - score(b) || (a.model === fallback ? -1 : b.model === fallback ? 1 : 0),
+  )[0].model
 }
 
 // These windows overlap. Never combine their totals.
@@ -136,13 +154,21 @@ export async function cached(db: D1Database, b: any, onHit?: (source: SourceToke
   const key = await cacheKey(b)
   if (!key) return
   const row = await db
-    .prepare(`SELECT answer,sourceInput,sourceOutput FROM ${answers} WHERE id=? AND created>?`)
+    .prepare(
+      `SELECT answer,sourceInput,sourceOutput,sourceModel,sourceUSD FROM ${answers} WHERE id=? AND created>?`,
+    )
     .bind(key.id, Date.now() - ttl)
     .first<{ answer: string } & SourceTokens>()
   if (row) onHit?.(row)
   if (row) return replay(row.answer, 'Exact cache · 0 new tokens')
 }
-export async function saveAnswer(db: D1Database, b: any, answer: string, usage?: unknown) {
+export async function saveAnswer(
+  db: D1Database,
+  b: any,
+  answer: string,
+  usage?: unknown,
+  model?: string,
+) {
   const key = await cacheKey(b)
   if (!key || !answer?.trim() || answer.length >= 16000 || secretPattern.test(answer)) return
   await put(db, 'occache', key.id, {
@@ -154,6 +180,8 @@ export async function saveAnswer(db: D1Database, b: any, answer: string, usage?:
     answer,
     vector: b.queryVector,
     ...sourceTokens(usage),
+    sourceModel: model,
+    sourceUSD: model ? price(model, usage) : null,
   })
 }
 
@@ -200,7 +228,7 @@ export async function similar(e: Env, b: any, track: Meter, auto = false) {
   if (!key || (auto && !signature) || b.task.length > 1200) return []
   const rows = (
     await e.DB.prepare(
-      `SELECT id,task,answer,vector,sourceInput,sourceOutput FROM ${answers} WHERE project=? AND sha=? AND fingerprint=? AND created>? ORDER BY created DESC LIMIT 12`,
+      `SELECT id,task,answer,vector,sourceInput,sourceOutput,sourceModel,sourceUSD FROM ${answers} WHERE project=? AND sha=? AND fingerprint=? AND created>? ORDER BY created DESC LIMIT 12`,
     )
       .bind(b.project, b.sha, key.fingerprint, Date.now() - ttl)
       .all<Row>()
@@ -238,6 +266,8 @@ export async function similar(e: Env, b: any, track: Meter, auto = false) {
       }
       const score = v.length === q.length ? dot(q, v) / Math.sqrt(dot(q, q) * dot(v, v)) : 0
       return {
+        sourceModel: r.sourceModel,
+        sourceUSD: r.sourceUSD,
         sourceInput: r.sourceInput,
         sourceOutput: r.sourceOutput,
         task: r.task,

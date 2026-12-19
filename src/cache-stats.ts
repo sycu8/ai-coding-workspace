@@ -2,7 +2,12 @@
 export const day = (time = Date.now()) => Math.floor((time + 25200000) / 86400000)
 export const countTokens = (n: unknown): number | null =>
   typeof n === 'number' && Number.isSafeInteger(n) && n >= 0 ? n : null
-export type SourceTokens = { sourceInput?: number | null; sourceOutput?: number | null }
+export type SourceTokens = {
+  sourceModel?: string
+  sourceUSD?: number | null
+  sourceInput?: number | null
+  sourceOutput?: number | null
+}
 export function sourceTokens(u: any): SourceTokens {
   return {
     sourceInput: countTokens(u?.input_tokens ?? u?.prompt_tokens),
@@ -56,9 +61,26 @@ export async function recordLookup(
     embeddings: countTokens(embedding) ?? 0,
     unknownEmbeddings: +(embedding === null),
   }
+  const model = source?.sourceModel,
+    cost = source?.sourceUSD
+  // Use fixed identifiers for JSON paths and integer 1e-10 USD units.
+  let extra = ''
+  if (
+    known &&
+    model &&
+    ['astra', 'grok', 'gemma', 'glm', 'granite'].includes(model) &&
+    typeof cost === 'number' &&
+    cost >= 0 &&
+    Number.isSafeInteger(Math.round(cost * 1e10))
+  ) {
+    const values = { [model + 'Ticks']: Math.round(cost * 1e10), [model + 'Hits']: 1 }
+    Object.assign(row, values)
+    for (const k of Object.keys(values))
+      extra += `,'$.${k}',COALESCE(json_extract(settings.value,'$.${k}'),0)+json_extract(excluded.value,'$.${k}')`
+  }
   await db
     .prepare(
-      `INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=json_set(settings.value,${increment})`,
+      `INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=json_set(settings.value,${increment}${extra})`,
     )
     .bind('cacheStats:' + date + ':' + project, JSON.stringify(row))
     .run()
