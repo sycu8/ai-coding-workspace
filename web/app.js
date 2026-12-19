@@ -1882,6 +1882,7 @@ const actions = {
     chat()
     $('#task').focus()
   },
+  researchLibrary: () => openResearch(dialog, popup, api, state.project, 'library'),
   autoWeb: () => openResearch(dialog, popup, api, state.project, 'auto'),
   deepResearch: () => openResearch(dialog, popup, api, state.project, 'deep'),
   upload: () =>
@@ -2161,7 +2162,7 @@ if (publicDemo) {
   $('#model').replaceChildren(new Option('Demo', 'auto'))
   document.querySelectorAll('[data-act]').forEach((el) => {
     if (
-      'autoWeb deepResearch apps keys connect logout projects upload archive usage toolsPanel center term mobileterm'
+      'researchLibrary autoWeb deepResearch apps keys connect logout projects upload archive usage toolsPanel center term mobileterm'
         .split(' ')
         .includes(el.dataset.act)
     )

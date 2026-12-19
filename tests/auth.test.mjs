@@ -414,6 +414,38 @@ test('Worker Access JWT, origin and isolation', async () => {
     assert.equal(report.findings.length, 2)
     assert.equal(report.answer, 'Research result')
     assert.equal(report.sources.length, 1)
+    const library = async (op, body = {}) => post('research/library', { op, ...body })
+    const snapshot = {
+      ...report,
+      title: 'Đối chiếu · Project review',
+      level: 'deep',
+      question: 'private screenshot',
+      documents: [{ text: 'private document' }],
+    }
+    const { id } = await (await library('save', { project: '11', report: snapshot })).json()
+    assert.ok(id)
+    assert.equal((await library('get', { id })).status, 400)
+    assert.equal((await (await library('delete', { id })).json()).deleted, false)
+    const copy = await (await library('get', { project: '11', id })).json()
+    assert.deepEqual(copy.sources, report.sources)
+    assert.doesNotMatch(JSON.stringify(copy), /private screenshot|private document/)
+    const found = await (await library('list', { project: '11', search: 'REVIEW' })).json()
+    assert.equal(found.items.length, 1)
+    assert.equal(
+      (await (await library('list', { project: '11', search: 'doi chieu' })).json()).items.length,
+      1,
+    )
+    assert.equal(found.items[0].answer, undefined)
+    assert.equal(
+      (
+        await library('save', {
+          report: { ...snapshot, sources: [{ title: 'Unsafe', url: 'javascript:alert(1)' }] },
+        })
+      ).status,
+      400,
+    )
+    assert.equal((await (await library('delete', { project: '11', id })).json()).deleted, true)
+    assert.equal((await library('get', { project: '11', id })).status, 400)
   } finally {
     await mf.dispose()
   }

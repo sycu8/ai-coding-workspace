@@ -11,6 +11,21 @@ with sync_playwright() as pl:
   p.goto('http://127.0.0.1:4118')
   p.wait_for_timeout(400)
   requests=[]
+  saved={}
+  def library(r):
+   body=r.request.post_data_json
+   op=body['op']
+   if op=='save':
+    saved['1']=body['report']
+    assert 'question' not in body['report'] and 'documents' not in body['report']
+    r.fulfill(json={'id':'1'})
+   elif op=='list':
+    r.fulfill(json={'items':[dict(id=k,**v) for k,v in saved.items() if body['search'] in v['title']],'more':False})
+   elif op=='get':r.fulfill(json=dict(id='1',**saved['1']))
+   elif op=='delete':
+    saved.clear()
+    r.fulfill(json={'deleted':True})
+  p.route('**/api/research/library',library)
   def analyze(r):
    requests.append(r.request.post_data_json)
    r.fulfill(json=dict(reason='Test coverage',answer='Verified test report [1]',created='2026-12-19T10:00:00Z',sources=[dict(url='https://example.org/report',title='Evidence')],findings=[dict(role='Primary evidence',summary='Test fact',references=[1],checkedAt='2026-12-19')]))
@@ -21,7 +36,7 @@ with sync_playwright() as pl:
   p.fill('#topic','news')
   p.click('#runResearch')
   p.wait_for_selector('#printReport:visible')
-  assert requests[-1]['mode']=='auto'
+  assert requests[-1]['mode']=='standard'
   p.keyboard.press('Escape')
   p.click('[data-act=deepResearch]')
   assert p.get_attribute('#deepLookup','aria-pressed')=='true'
@@ -43,6 +58,25 @@ with sync_playwright() as pl:
    assert 'Verified test report' in text and 'example.org/report' in text and 'Run Deep Research' not in text,text[:300]
   p.evaluate("window.dispatchEvent(new Event('afterprint'))")
   assert not p.locator('#printResearch').count()
+  p.fill('#reportTitle','Quarterly research')
+  p.click('#saveReportCopy')
+  p.wait_for_selector('#saveReportCopy',state='hidden')
+  p.keyboard.press('Escape')
+  p.click('[data-act=researchLibrary]')
+  p.click('.libraryRow button:first-child')
+  p.wait_for_selector('#printReport:visible')
+  assert 'example.org' in p.inner_text('#researchResult') and len(requests)==2
+  p.click('#reuseReport')
+  p.fill('#question','Update')
+  p.click('#runResearch')
+  p.wait_for_selector('#printReport:visible')
+  assert requests[-1]['mode']=='standard' and not requests[-1]['topic']
+  assert 'example.org/report' in requests[-1]['documents'][0]['text']
+  p.click('#showLibrary')
+  p.once('dialog',lambda d:d.accept())
+  p.click('.libraryRow button:last-child')
+  p.wait_for_selector('.libraryRow',state='detached')
+  assert not saved
   assert not errors,errors
   print(width,'PASS')
   p.close()

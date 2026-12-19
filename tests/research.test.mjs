@@ -13,7 +13,7 @@ const { research } = await import(
   'data:text/javascript;base64,' + Buffer.from(bundle.outputFiles[0].text).toString('base64')
 )
 const base = {
-  mode: 'auto',
+  mode: 'standard',
   topic: 'public news',
   question: 'private question',
   documents: [{ name: 'private.pdf', text: 'private data' }],

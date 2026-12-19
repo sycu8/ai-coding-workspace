@@ -1,3 +1,4 @@
+import { library } from './research-library'
 import { research } from './research'
 import { liveSearch } from './live-search'
 import { mediaForm } from './studio'
@@ -1230,6 +1231,7 @@ export default {
         }
       }
       const b = JSON.parse(raw)
+      if (u.pathname === '/api/research/library') return json(await library(e.DB, b))
       if (u.pathname === '/api/fleet')
         return json(
           await inventory(e, req.headers.get('X-Deploy-Token') || '', b, (value) =>

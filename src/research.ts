@@ -7,7 +7,8 @@ type Env = { DB: D1Database; AI: Ai; GATEWAY: string }
 type Search = (query: string, id?: string) => Promise<Evidence>
 type Meter = (model: string, usage: any, start: number, id?: string) => Promise<void>
 export async function research(e: Env, b: any, search: Search, meter: Meter) {
-  const { question, topic = '', documents = [], mode } = b
+  const { question, topic = '', documents = [] } = b
+  const mode = b.mode === 'standard' ? 'auto' : b.mode
   if (
     !['auto', 'deep', 'off'].includes(mode) ||
     typeof topic !== 'string' ||

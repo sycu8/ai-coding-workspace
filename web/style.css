@@ -1521,3 +1521,30 @@ pre {
     break-after: avoid;
   }
 }
+.libraryRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-bottom: 1px solid var(--line);
+  padding: 7px 0;
+}
+.libraryRow button:first-child {
+  flex: 1;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.libraryRow button:last-child {
+  color: #963713;
+}
+#showLibrary[aria-expanded='true'] {
+  background: #fff1e6;
+  border-color: #f5a67c;
+}
+#reportControls {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+#reportControls button {
+  background: var(--light);
+  margin: 2px;
+}
