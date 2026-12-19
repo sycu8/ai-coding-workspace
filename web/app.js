@@ -1,3 +1,4 @@
+import { intent } from './intent'
 import { commands } from './commands'
 import { memoryEditor } from './memory'
 import { openResearch } from './research'
@@ -136,6 +137,7 @@ let info = { models: [] },
   narrow = false,
   timer,
   mode = 'ask',
+  override = false,
   busy = false,
   previewTimer
 const sample = () => ({
@@ -408,8 +410,7 @@ function chat() {
   el.scrollTop = t.length || busy ? el.scrollHeight : 0
   $('#send').innerHTML = icon(busy ? 'Square' : 'ArrowUp')
   $('#send').title = busy ? 'Stop' : 'Send'
-  $('#mode').innerHTML =
-    icon(mode === 'edit' ? 'PenLine' : 'MessageSquare') + (mode === 'edit' ? 'Agent' : 'Ask')
+  routeDraft()
   sidebar()
 }
 function preview() {
@@ -671,7 +672,13 @@ async function poll() {
             state.pr = d.pr.url
             thread().push({ text: 'Created draft PR · ' + d.pr.url })
           } else if (d.publishError) thread().push({ text: d.publishError })
-          else if (d.approved !== false && state.autoPR && state.repo && d.test?.exit === 0)
+          else if (
+            !state.job.inferredEdit &&
+            d.approved !== false &&
+            state.autoPR &&
+            state.repo &&
+            d.test?.exit === 0
+          )
             await createPR()
         }
         break
@@ -759,14 +766,60 @@ async function ask(body) {
     chat()
   }
 }
+function routeDraft() {
+  if (publicDemo) return 'ask'
+  const draft = $('#task').value
+  const route = override || busy ? mode : intent(draft)
+  if (!busy) mode = route === 'edit' ? 'edit' : 'ask'
+  const label = {
+    ask: 'Ask',
+    edit: 'Agent',
+    plan: 'Plan',
+    deep: 'Deep',
+    research: 'Web',
+    media: 'Media',
+    ocr: 'OCR',
+  }[route]
+  const button = $('#mode')
+  button.innerHTML = icon(mode === 'edit' ? 'PenLine' : 'MessageSquare') + label
+  button.title = (override ? 'Manual' : 'Auto') + ' · ' + label + ' · Tap to switch'
+  button.dataset.route = route
+  if (!busy) {
+    $('#send').title =
+      {
+        edit: 'Run agent',
+        media: 'Open AI Studio',
+        ocr: 'Open OCR',
+        deep: 'Open Deep Research',
+        research: 'Open Standard research',
+        plan: 'Request a plan',
+      }[route] || 'Send'
+    syncModel()
+  }
+  return route
+}
 async function send() {
   if (busy) {
     controller?.abort()
     if (state.job) await api('job', { id: state.job.id, cancel: true })
     return
   }
-  const task = $('#task').value.trim()
+  let task = $('#task').value.trim()
   if (!task) return $('#task').focus()
+  const route = routeDraft()
+  if (route === 'research' || route === 'deep') {
+    if (task.length > 3000) return toast('Shorten the private question to 3,000 characters.')
+    openResearch(dialog, popup, api, state.project, route === 'deep' ? 'deep' : 'auto')
+    $('#question').value = task
+    return
+  }
+  if (route === 'media' || route === 'ocr') return media()
+  if (route === 'plan')
+    task = 'Provide a read-only implementation plan with steps, risks and validation.\n' + task
+  const inferredEdit = route === 'edit' && !override
+  if (inferredEdit && !confirm('Run Agent to edit workspace files? No pull request will be created.'))
+    return
+  override = false
   if (publicDemo) {
     let text = 'This browser demo understands **orange**, **mobile** and **reset**.'
     if (/restore|reset/i.test(task)) {
@@ -825,6 +878,7 @@ async function send() {
       throw Error('Open files in a non-archived repo first.')
     const before = JSON.stringify(state.files)
     const publish =
+      !inferredEdit &&
       state.autoPR &&
       state.repo &&
       info.github &&
@@ -859,7 +913,7 @@ async function send() {
       return await ask(payload)
     }
     const { id } = await api('run', payload)
-    state.job = { id, before }
+    state.job = { id, before, inferredEdit }
     localStorage.setItem(lastKey(), id)
     save()
     await poll()
@@ -1464,6 +1518,7 @@ function park() {
       draft: $('#task').value,
       mode,
       manualModel,
+      override,
       model: $('#model').value,
       logs,
       tab,
@@ -1635,6 +1690,7 @@ async function openProject(p, refresh = false) {
     } else $('#task').value = projectTabs.get(p.id)?.draft || ''
     state.archived = project.archived
     mode = restore ? previous.mode : 'ask'
+    override = restore && previous.override
     manualModel = restore && previous.manualModel
     $('#model').value = restore ? previous.model : 'workers'
     if (restore) {
@@ -1768,7 +1824,11 @@ async function changeIndex(clear) {
 }
 function media(file) {
   if (busy) return toast('Wait for the current answer or switch projects.')
+  const draft = $('#task').value.trim()
+  const kind = intent(draft)
   studio({
+    prompt: kind === 'media' || kind === 'ocr' ? draft : '',
+    ocr: kind === 'ocr',
     dialog,
     api,
     popup,
@@ -1784,6 +1844,7 @@ function media(file) {
       el.value = combined.slice(0, 4800)
       if (combined.length > 4800) toast('Reference shortened to fit the prompt.')
       popup.close()
+      override = true
       mode = 'edit'
       chat()
       show('chat')
@@ -1926,10 +1987,13 @@ const actions = {
   send,
   pr: createPR,
   mode: () => {
-    mode = mode === 'ask' ? 'edit' : 'ask'
+    const route = $('#mode').dataset.route
+    mode = route === 'ask' ? 'edit' : 'ask'
+    override = true
     chat()
   },
   new: () => {
+    override = false
     if (thread().length) {
       state.threads.push([])
       state.current = state.threads.length - 1
@@ -2153,6 +2217,7 @@ document.addEventListener('click', async (ev) => {
         $('#task').value = tips[tip]
         return send()
       }
+      override = true
       mode = tip === '1' ? 'edit' : 'ask'
       $('#task').value = tips[tip]
       chat()
@@ -2166,6 +2231,8 @@ document.addEventListener('click', async (ev) => {
   }
 })
 $('#task').oninput = (e) => {
+  if (!e.target.value) override = false
+  routeDraft()
   e.target.style.height = 'auto'
   e.target.style.height = e.target.scrollHeight + 'px'
 }

@@ -1,5 +1,6 @@
-# Orange Code v1.8.0-beta.1
+# Orange Code v1.8.0
 
+- Smart Composer routes English and Vietnamese prompts locally. Review inferred edits, keep plans read-only and confirm public searches or media analysis.
 - Search commands and files in one place. Use More on mobile or Ctrl/⌘ + Shift + P on desktop.
 - Restore drafts, model selection, terminal output and tabs when switching repositories.
 - Capture architecture, decisions and milestones in project memory. Pin rules, search task history and review excerpts before saving.

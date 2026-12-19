@@ -114,7 +114,7 @@ async function wav(file) {
   for (let i = 0; i < data.length; i += 16384) s += String.fromCharCode(...data.subarray(i, i + 16384))
   return btoa(s)
 }
-export function studio({ dialog, api, popup, state, apply, file }) {
+export function studio({ dialog, api, popup, state, apply, file, prompt, ocr }) {
   dialog(
     'AI Studio',
     `<div class="studio"><label class="drop">Choose an image, video or audio file<input id="sourceFile" type="file" accept="image/*,video/*,audio/*"></label>
@@ -147,6 +147,11 @@ export function studio({ dialog, api, popup, state, apply, file }) {
     webQuery = $('#webQuery'),
     webFields = $('#webFields'),
     sources = $('#webSources')
+  if (ocr) goal.value = 'ocr'
+  if (prompt) {
+    if (prompt.length <= task.maxLength) task.value = prompt
+    else $('#err').textContent = 'Prompt too long. Enter up to 1,200 characters here.'
+  }
   let oldGoal = goal.value,
     reference = ''
   webToggle.onchange = () => {

@@ -10,6 +10,25 @@ with sync_playwright() as pl:
   p.on('pageerror',lambda error:errors.append(str(error)))
   p.goto('http://127.0.0.1:4118')
   p.wait_for_timeout(400)
+  for draft,route in [('Phân tích ảnh này','media'),('OCR this receipt','ocr'),('Tìm trên web thông tin','research'),('Deep research Workers','deep')]:
+   p.fill('#task',draft)
+   assert p.get_attribute('#mode','data-route')==route
+   p.click('#send')
+   if route in ('media','ocr'):
+    assert p.input_value('#goalText')==draft and not p.is_checked('#webToggle')
+    if route=='ocr':assert p.input_value('#goal')=='ocr'
+   else:
+    assert p.input_value('#question')==draft and not p.input_value('#topic')
+    assert p.get_attribute('#deepLookup','aria-pressed')==str(route=='deep').lower()
+   p.keyboard.press('Escape')
+   assert p.input_value('#task')==draft
+  p.fill('#task','Fix the broken tests')
+  p.click('#mode')
+  assert p.inner_text('#mode')=='Ask'
+  p.fill('#task','')
+  p.fill('#task','Lập kế hoạch triển khai')
+  assert p.inner_text('#mode')=='Plan'
+  p.fill('#task','')
   requests=[]
   saved={}
   def library(r):

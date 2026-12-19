@@ -137,6 +137,12 @@ Press **Ctrl/⌘ + Shift + P** or open the search icon to find a command or a fi
 
 Switch projects from the repository name. Each open project keeps its draft, selected model, mode, terminal output and editor tab in this browser session. Save edits before reloading or signing out.
 
+## Smart Composer
+
+Start a request with an English or Vietnamese instruction. The composer uses local rules to suggest a route without a model call. Try “Plan a migration”, “Fix the failing tests”, “Research Workers AI” or “OCR this image”. Tap the mode label to override the suggestion. Ambiguous requests default to Ask.
+
+Plan is read-only. Inferred Agent edits require confirmation and skip automatic PR creation. Research opens with a private question and a blank public topic. AI Studio waits for a file and your confirmation. Research and media analysis may incur fees when started.
+
 ## Long-term project memory
 
 Open **Project memory** to record architecture, decisions and milestones. Use **Remember last answer** to review an excerpt before saving. Search saved tasks and answers in **Project history** and promote useful excerpts to entries. Entries stay with the GitHub repository ID across renames.

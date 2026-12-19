@@ -214,7 +214,8 @@ with sync_playwright() as pl:
   p.wait_for_function("!!JSON.parse(sessionStorage.getItem('orange-code-v1')).job")
   select('beta')
   p.fill('#task','edit README.md')
-  p.click('#mode')
+  assert p.inner_text('#mode')=='Agent'
+  p.once('dialog',lambda d:d.accept())
   p.click('#send')
   p.wait_for_selector('#thread :text("work 2")')
   select('alpha')
