@@ -69,6 +69,10 @@ with sync_playwright() as pl:
      if len(seen)==2:
       r.fulfill(status=403,content_type='text/html',headers={'cf-mitigated':'challenge','cf-ray':'demo-ray'},body='Verify')
       return
+     if len(seen)==3:
+      assert b'public test query' in seen[2]
+      r.fulfill(json=dict(answer='Combined [1]',web=dict(checkedAt='2026-12-19T07:29:00Z',summary='Briefing',sources=[dict(url='https://example.org/news',title='News')])))
+      return
      r.fulfill(json={'answer':'Test media output','transcript':'Voice'})
     p.route('**/api/media',inspect)
     p.click('[data-act=upload]')
@@ -94,9 +98,13 @@ with sync_playwright() as pl:
     p.wait_for_selector('#err a')
     assert 'demo-ray' in p.inner_text('#err') and 'Session expired' not in p.inner_text('#err')
     assert p.is_visible('#sheet') and p.is_enabled('#inspect')
+    p.check('#webToggle')
+    p.fill('#webQuery','public test query')
     p.click('#inspect')
     p.wait_for_selector('#useResult:visible')
     assert len(seen)==3 and b'preview.jpg' in seen[2]
+    assert p.locator('#webSources a').get_attribute('href')=='https://example.org/news'
+    assert 'Combined' in p.inner_text('#report')
     p.keyboard.press('Escape')
   if name=='Desktop':
    p.route('**/api/apps',lambda r:r.fulfill(body='[]',content_type='application/json'))
@@ -104,12 +112,17 @@ with sync_playwright() as pl:
     assert r.request.headers['x-deploy-token']=='dummy'
     op=r.request.post_data_json['op']
     assert op in ('list','history')
+    if op=='list' and not r.request.post_data_json.get('account'):
+     r.fulfill(json=dict(accounts=[dict(id='a'*32,name='One'),dict(id='b'*32,name='Two')]))
+     return
+    assert r.request.post_data_json['account']=='a'*32
     r.fulfill(json=dict(items=[dict(name='sample',kind='worker')],errors=[]) if op=='list' else dict(active='a'*32,versions=[dict(id='b'*32,at='2026-12-14')]))
    p.route('**/api/fleet',inventory)
    p.click('#personal [data-act=apps]')
    p.click('[data-act=fleet]')
    p.fill('#cloudKey','Bearer dummy')
    p.click('#inventory')
+   p.select_option('#accountPick','a'*32)
    p.click('#cloudList .meter button')
    p.click('#cloudList button:has-text("bbbbbbbb")')
    assert p.locator('#cloudList .danger').is_disabled()

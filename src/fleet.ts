@@ -8,7 +8,7 @@ export async function fleet(e: { ACCOUNT: string; DB: D1Database }, key: string,
   async function request(path: string, body?: object) {
     const r = await fetch('https://api.cloudflare.com/client/v4/accounts/' + account + path, {
       method: body ? 'POST' : 'GET',
-      redirect: 'error',
+      redirect: 'manual',
       signal: AbortSignal.timeout(15000),
       headers: {
         Authorization: 'Bearer ' + key,
@@ -126,4 +126,74 @@ export async function fleet(e: { ACCOUNT: string; DB: D1Database }, key: string,
     })
   const verified = await history().catch(() => null)
   return { verified: verified?.active === b.to, active: verified?.active || null }
+}
+
+// Only inventory reads can use the saved credential. Keep writes on a fresh token.
+type Store = (value?: string | null) => Promise<string | undefined | void>
+export async function inventory(
+  e: { ACCOUNT: string; DB: D1Database },
+  raw: string,
+  b: any,
+  store: Store,
+) {
+  if (b.op === 'forget') {
+    await store(null)
+    return { saved: false }
+  }
+  if (!['list', 'history', 'rollback'].includes(b.op)) throw Error('Unknown Cloudflare operation.')
+  let key = raw.trim().replace(/^Bearer\s+/i, '')
+  const saved = !key
+  let account = b.account || ''
+  if (typeof account !== 'string' || (account && !/^[a-f0-9]{32}$/i.test(account)))
+    throw Error('Invalid account ID.')
+  if (saved) {
+    if (b.op === 'rollback') throw Error('Enter a fresh token for rollback.')
+    if (!b.useSaved) throw Error('Enter a Cloudflare token.')
+    const value = await store().catch(() => undefined)
+    if (!value) throw Error('Saved Cloudflare token unavailable. Enter it again.')
+    const [id, token] = value.split(':')
+    if (account && account !== id) throw Error('The saved token belongs to another account.')
+    account = id
+    key = token
+  }
+  if (!/^[a-zA-Z0-9_-]{20,512}$/.test(key)) throw Error('Check the Cloudflare API token format.')
+  let notice = ''
+  if (!account && b.op === 'list') {
+    const accounts = new Map<string, string>()
+    try {
+      for (let page = 1; page <= 10; page++) {
+        const r = await fetch('https://api.cloudflare.com/client/v4/accounts?per_page=20&page=' + page, {
+          headers: {
+            Authorization: 'Bearer ' + key,
+            Accept: 'application/json',
+            'User-Agent': 'OrangeCode/1.6',
+          },
+          redirect: 'manual',
+          signal: AbortSignal.timeout(10000),
+        })
+        if (!r.ok) throw Error()
+        const d: any = await r.json()
+        if (!d.success || !Array.isArray(d.result)) throw Error()
+        for (const item of d.result)
+          if (/^[a-f0-9]{32}$/i.test(item.id))
+            accounts.set(item.id, String(item.name || item.id).slice(0, 120))
+        if (page >= (d.result_info?.total_pages || 1)) break
+        if (page === 10) notice = 'Showing the first 200 accounts. Enter an ID for any other account.'
+      }
+      if (!accounts.size) throw Error()
+      if (accounts.size > 1 || notice)
+        return { accounts: Array.from(accounts, ([id, name]) => ({ id, name })), notice }
+      account = Array.from(accounts.keys())[0]
+    } catch {
+      notice =
+        'Account discovery unavailable. Trying the workspace account. Enter an ID or grant Account Settings Read.'
+      account = e.ACCOUNT
+    }
+  }
+
+  const result = await fleet(e, key, { ...b, account })
+  if (b.op !== 'list' || !('items' in result)) return result
+  const persist = !saved && b.save === true && !!result.errors && result.errors.length < 2
+  if (persist) await store(account + ':' + key)
+  return { ...result, account, notice, saved: saved || persist }
 }

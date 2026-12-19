@@ -1,3 +1,10 @@
+# Orange Code v1.6.0
+
+- Discover Cloudflare accounts from a token, offer a multi-account picker and retain manual account entry.
+- Save one account-scoped credential in the encrypted vault for read operations. Replace or remove it without exposing the token. Fix inventory requests in the Workers runtime.
+- Combine image and video analysis with opt-in live web search through AI Gateway. Keep the public query separate from the preview, show dated sources and record search costs.
+- Existing installations reuse the current D1 schema and vault. No new bindings are required.
+
 # Orange Code v1.5.0
 
 - Route Auto requests by complexity, recent cost, latency and ratings. Preserve explicit model choices and quota failover.

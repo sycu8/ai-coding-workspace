@@ -1791,7 +1791,7 @@ const actions = {
   center: () => launch(),
   documents: () => launch('docs'),
   media: () => media(),
-  fleet: () => fleetDialog(dialog, popup),
+  fleet: () => fleetDialog(dialog, popup, info),
   indexFiles: () => changeIndex(false),
   forgetIndex: () => changeIndex(true),
   projects,

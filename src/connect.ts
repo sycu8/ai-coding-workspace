@@ -110,7 +110,7 @@ export async function cloud(account: string, token: string) {
       try {
         const r = await fetch('https://api.cloudflare.com/client/v4/accounts/' + account + '/' + path, {
           headers: { Authorization: 'Bearer ' + token },
-          redirect: 'error',
+          redirect: 'manual',
           signal: AbortSignal.timeout(12000),
         })
         const d: any = await r.json()

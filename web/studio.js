@@ -122,8 +122,11 @@ export function studio({ dialog, api, popup, state, apply, file }) {
  <p id="fileStatus">Drop a file or paste an image. Use local videos up to 10 minutes and 250 MB.</p><img id="sheet" hidden alt="Frames sent to AI">
  <label id="speech" hidden><input type="checkbox" id="audio"> Include speech · Up to 120 seconds and 50 MB</label>
  <textarea id="goalText" maxlength="1200" rows="2" placeholder="Example · Describe each screen and the mobile interactions"></textarea>
+ <label id="webOption"><input id="webToggle" type="checkbox"> AI Web Search · OpenAI</label>
+ <div id="webFields" hidden><label>Public search query<input id="webQuery" type="search" maxlength="300" placeholder="VN-Index latest close and market news"></label>
+ <p>Only the public query goes to OpenAI via AI Gateway. Search and token fees apply. Results may be delayed. The image and private prompt stay with Workers AI.</p></div>
  <p>Analyze sends the preview and selected audio to Workers AI. Charges may apply. Source files are not stored on the server.</p>
- <button class="primary" id="inspect" disabled>Analyze</button><p role="status" id="err"></p><pre id="report"></pre><button hidden id="useResult">Add to agent prompt</button><button hidden id="saveReport">Download report</button></div>`,
+ <button class="primary" id="inspect" disabled>Analyze</button><p role="status" id="err"></p><pre id="report"></pre><div id="webSources" hidden></div><button hidden id="useResult">Add to agent prompt</button><button hidden id="saveReport">Download report</button></div>`,
   )
   const $ = (s) => popup.querySelector(s),
     input = $('#sourceFile'),
@@ -138,7 +141,22 @@ export function studio({ dialog, api, popup, state, apply, file }) {
     audio = $('#audio'),
     goal = $('#goal'),
     task = $('#goalText'),
-    speech = $('#speech')
+    speech = $('#speech'),
+    webToggle = $('#webToggle'),
+    webQuery = $('#webQuery'),
+    webFields = $('#webFields'),
+    sources = $('#webSources')
+  let oldGoal = goal.value,
+    reference = ''
+  webToggle.onchange = () => {
+    if (webToggle.checked) {
+      oldGoal = goal.value
+      goal.value = 'summary'
+    } else goal.value = oldGoal
+    goal.disabled = webToggle.checked
+    webFields.hidden = !webToggle.checked
+    if (webToggle.checked) webQuery.focus()
+  }
   let media,
     version = 0,
     source
@@ -147,6 +165,13 @@ export function studio({ dialog, api, popup, state, apply, file }) {
     const seq = ++version
     source = f
     media = null
+    if (webToggle.checked) {
+      webToggle.checked = false
+      webToggle.onchange()
+    }
+    webQuery.value = ''
+    sources.hidden = true
+    sources.replaceChildren()
     inspect.disabled = true
     img.hidden = use.hidden = save.hidden = speech.hidden = true
     audio.checked = false
@@ -154,6 +179,7 @@ export function studio({ dialog, api, popup, state, apply, file }) {
     status.textContent = 'Processing on device…'
     try {
       const voice = f.type.startsWith('audio/')
+      $('#webOption').hidden = voice
       goal.disabled = frames.disabled = voice
       if (voice) {
         if (f.size > 50 * 1024 ** 2) throw Error('Maximum audio size is 50 MB.')
@@ -197,6 +223,15 @@ export function studio({ dialog, api, popup, state, apply, file }) {
   }
   inspect.onclick = async () => {
     if (!media || inspect.disabled) return
+    if (webToggle.checked && !webQuery.value.trim()) {
+      err.textContent = 'Enter a public search query.'
+      webQuery.focus()
+      return
+    }
+    sources.hidden = true
+    sources.replaceChildren()
+    reference = ''
+    webToggle.disabled = webQuery.disabled = true
     inspect.dataset.running = '1'
     inspect.disabled = input.disabled = frames.disabled = true
     use.hidden = save.hidden = true
@@ -210,7 +245,12 @@ export function studio({ dialog, api, popup, state, apply, file }) {
       const form = new FormData()
       form.set(
         'meta',
-        JSON.stringify({ project: payload.project, task: payload.task, kind: payload.kind }),
+        JSON.stringify({
+          project: payload.project,
+          task: payload.task,
+          kind: payload.kind,
+          webQuery: webToggle.checked ? webQuery.value.trim() : undefined,
+        }),
       )
       function file(name, text, type) {
         const bytes = Uint8Array.from(atob(text), (c) => c.charCodeAt(0))
@@ -220,6 +260,31 @@ export function studio({ dialog, api, popup, state, apply, file }) {
       if (payload.audio) file('audio', payload.audio, 'audio/wav')
       const r = await api('media', form)
       result.textContent = r.answer + (r.transcript ? '\n\nTranscript\n' + r.transcript : '')
+      if (r.web) {
+        sources.hidden = false
+        const stamp =
+          'Web search · Retrieved ' +
+          new Date(r.web.checkedAt).toLocaleString('en-US') +
+          ' · Data may be delayed'
+        sources.textContent = stamp
+        reference = '\n\n' + stamp
+        for (const [i, s] of r.web.sources.entries()) {
+          const u = new URL(s.url)
+          if (u.protocol !== 'https:' || u.username || u.password) continue
+          const link = document.createElement('a')
+          link.href = u.href
+          link.target = '_blank'
+          link.rel = 'noopener noreferrer'
+          link.textContent = '[' + (i + 1) + '] ' + s.title + ' · ' + u.hostname
+          sources.append(document.createElement('br'), link)
+          reference += '\n' + link.textContent + ' ' + u.href
+        }
+        const details = document.createElement('details')
+        const label = document.createElement('summary')
+        label.textContent = 'Web briefing'
+        details.append(label, document.createTextNode(r.web.summary))
+        sources.append(details)
+      }
       err.textContent = 'Review before sending to the agent.'
       use.hidden = save.hidden = false
       if (result.isConnected) result.scrollIntoView({ block: 'nearest' })
@@ -234,15 +299,18 @@ export function studio({ dialog, api, popup, state, apply, file }) {
         err.append(' ', link)
       }
     } finally {
+      webToggle.disabled = webQuery.disabled = false
       delete inspect.dataset.running
       inspect.disabled = input.disabled = false
       frames.disabled = !!media?.voice
     }
   }
-  use.onclick = () => apply(result.textContent)
+  use.onclick = () => apply(result.textContent + reference)
   save.onclick = () => {
     const a = document.createElement('a')
-    a.href = URL.createObjectURL(new Blob([result.textContent], { type: 'text/plain;charset=utf-8' }))
+    a.href = URL.createObjectURL(
+      new Blob([result.textContent + reference], { type: 'text/plain;charset=utf-8' }),
+    )
     a.download = 'orange-analysis.txt'
     a.click()
     setTimeout(() => URL.revokeObjectURL(a.href), 3000)

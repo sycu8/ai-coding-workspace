@@ -62,7 +62,15 @@ These are routing defaults, not benchmark results. Use the [cost estimator](http
 
 ## Cloudflare inventory and media
 
-Paste a Cloudflare API token with Workers Scripts Read and/or Pages Read. Both raw tokens and the Bearer prefix work. The workspace account is selected by default. For a different account, supply its 32-character account ID for read-only inventory. The list shows partial results and separate permission errors. Deployment changes remain restricted to the workspace account.
+Open **Control center → Cloudflare → Workers and Pages** and paste a token with Workers Scripts Read or Pages Read. Leave Account ID blank for discovery. With Account Settings Read, one account loads automatically and multiple accounts open a picker. If discovery is unavailable the app tries the workspace account. You can also enter an account ID directly.
+
+Select **Encrypt and save for future reads** before loading the list to save the account and token together after at least one service succeeds. The workspace keeps one encrypted credential in D1 using the existing AES-GCM vault. Leave the token blank to reuse it for inventory, history and Cloudflare resource reads. **Remove saved token** deletes the local copy. Replacing or deleting it does not revoke it at Cloudflare. Deployment and rollback still require a fresh token. Other accounts are read-only.
+
+### AI Web Search
+
+Choose an image or video in **AI Studio**, enable **AI Web Search** and enter a separate public query. For example, use `VN-Index latest close, trading date and market news`. Keep account numbers and private context out of this field. The app sends the public query to OpenAI Responses via AI Gateway with live web access. It uses the saved OpenAI API key and allows one search tool call per request. Search fees and model token charges apply. The app records estimated cost in the web category.
+
+Workers AI receives the preview, private prompt and dated briefing for synthesis. Review the linked sources and observation dates. Retrieval time does not imply a live price or real-time market feed. Missing citations stop the combined analysis. Turn off search for ordinary media analysis. Search stays off by default and requires no separate search service key.
 
 Media previews use multipart JPEG and WAV uploads. Access, origin, size and format checks still apply. If Cloudflare challenges an upload, keep the dialog open, open the workspace in a separate tab and retry. The app does not automatically resend media.
 

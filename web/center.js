@@ -598,7 +598,7 @@ export function center(ctx, initial = 'home') {
       const a = panel(
         box,
         'Cloudflare',
-        'Read-only token for this request only. Lists may be truncated.',
+        'Leave blank to use the token saved in Workers and Pages. A pasted token is used once for the workspace account.',
       )
       button(a, 'Workers and Pages', tools.fleet)
       const key = field(a, 'Cloudflare API token', 'password'),
@@ -607,7 +607,9 @@ export function center(ctx, initial = 'home') {
         a,
         'Load resources and costs',
         async () => {
-          const data = await external('cloud', key, 'X-Deploy-Token')
+          const data = key.value.trim()
+            ? await external('cloud', key, 'X-Deploy-Token')
+            : await api('cloud', { useSaved: true })
           out.replaceChildren()
           for (const group of data) {
             const card = panel(
