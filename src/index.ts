@@ -1,3 +1,4 @@
+import { liveSearch } from './live-search'
 import { mediaForm } from './studio'
 import { recordLookup, countTokens, day, type SourceTokens } from './cache-stats'
 import { oauth } from './oauth'
@@ -17,7 +18,7 @@ import {
 import { cloud, mcp, safeText, figma } from './connect'
 import { icon, manifest, sw } from './mobile'
 import { pushSetup, alert, monitor, tick, plan } from './automation'
-import { fleet } from './fleet'
+import { inventory } from './fleet'
 import { saveTeamMemory, analyze, indexProject, recall, vectorStatus } from './studio'
 import { publishCrew, finishCrew } from './crew'
 import { orchestrate } from './orchestrator'
@@ -151,7 +152,9 @@ async function metric(
           : (0.0118 * input) / 1e6
         : model === 'whisper'
           ? (0.000513 * usage.seconds) / 60
-          : price(model, usage)
+          : mode === 'web'
+            ? (price('astra', usage) ?? 0) + usage.searchCalls * 0.01
+            : price(model, usage)
   try {
     await e.DB.batch([
       ...(projectId
@@ -798,7 +801,7 @@ export class Agent extends DurableObject<Env> {
 declare const UI_DATA: string
 const bytes = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0))
 async function vault(e: Env, model: string, value?: string | null) {
-  if (!['astra', 'grok', 'github', 'telegram'].includes(model)) throw Error()
+  if (!['astra', 'grok', 'github', 'telegram', 'cloudflare'].includes(model)) throw Error()
   const key = 'key-' + model
   if (value === null) {
     await e.DB.prepare('DELETE FROM settings WHERE key=?').bind(key).run()
@@ -813,13 +816,15 @@ async function vault(e: Env, model: string, value?: string | null) {
     if (
       typeof value !== 'string' ||
       !(
-        model === 'telegram'
-          ? /^\d{5,16}:[a-zA-Z0-9_-]{20,100}\|-?\d{1,20}$/
-          : model === 'github'
-            ? /^(github_pat_|ghp_|gho_)[a-zA-Z0-9_-]{20,450}$/
-            : model === 'astra'
-              ? /^sk-[a-zA-Z0-9_-]{20,500}$/
-              : /^xai-[a-zA-Z0-9_-]{20,500}$/
+        model === 'cloudflare'
+          ? /^[a-f0-9]{32}:[a-zA-Z0-9_-]{20,512}$/i
+          : model === 'telegram'
+            ? /^\d{5,16}:[a-zA-Z0-9_-]{20,100}\|-?\d{1,20}$/
+            : model === 'github'
+              ? /^(github_pat_|ghp_|gho_)[a-zA-Z0-9_-]{20,450}$/
+              : model === 'astra'
+                ? /^sk-[a-zA-Z0-9_-]{20,500}$/
+                : /^xai-[a-zA-Z0-9_-]{20,500}$/
       ).test(value)
     )
       throw Error()
@@ -1124,6 +1129,9 @@ export default {
               }>()
             ).results.map((r) => r.key.slice(4)),
           ],
+          cloudSaved: !!(await e.DB.prepare(
+            "SELECT key FROM settings WHERE key='key-cloudflare'",
+          ).first()),
           github:
             !!e.GITHUB_TOKEN ||
             !!(await e.DB.prepare("SELECT key FROM settings WHERE key='key-github'").first()),
@@ -1180,7 +1188,17 @@ export default {
         metric(e, model, model === 'bge' ? 'memory' : 'media', model, usage, start, null, id)
       if (u.pathname === '/api/media') {
         if (raw.length > 8000000) throw Error('Sample too large.')
-        return json(await analyze(e, multipart ? await mediaForm(req) : JSON.parse(raw), meter))
+        return json(
+          await analyze(e, multipart ? await mediaForm(req) : JSON.parse(raw), meter, (query, id) =>
+            liveSearch(
+              e.AI,
+              e.GATEWAY,
+              query,
+              () => vault(e, 'astra'),
+              (usage, start) => metric(e, 'astra', 'web', 'Web Search', usage, start, null, id),
+            ),
+          ),
+        )
       }
       if (u.pathname === '/api/publish') {
         if (raw.length > 1600000) return json({ error: 'Build too large.' }, 413)
@@ -1196,7 +1214,7 @@ export default {
       if (u.pathname === '/api/keys') {
         try {
           const { model, value } = JSON.parse(raw)
-          if (value === undefined || model === 'telegram') throw Error()
+          if (value === undefined || model === 'telegram' || model === 'cloudflare') throw Error()
           if (model === 'github' && value !== null) throw Error()
           await vault(e, model, value)
           return json({ ok: true })
@@ -1206,10 +1224,21 @@ export default {
       }
       const b = JSON.parse(raw)
       if (u.pathname === '/api/fleet')
-        return json(await fleet(e, req.headers.get('X-Deploy-Token') || '', b))
+        return json(
+          await inventory(e, req.headers.get('X-Deploy-Token') || '', b, (value) =>
+            vault(e, 'cloudflare', value),
+          ),
+        )
       if (u.pathname === '/api/vectors') return json(await indexProject(e, b, meter))
-      if (u.pathname === '/api/cloud')
+      if (u.pathname === '/api/cloud') {
+        if (b.useSaved === true) {
+          const saved = await vault(e, 'cloudflare').catch(() => null)
+          if (!saved) throw Error('Save a token in Workers and Pages first.')
+          const [account, key] = saved.split(':')
+          return json(await cloud(account, key))
+        }
         return json(await cloud(e.ACCOUNT, req.headers.get('X-Deploy-Token') || ''))
+      }
       if (u.pathname === '/api/figma')
         return json(await safeText(await figma(req.headers.get('X-Figma-Token') || '', b.url)))
       if (u.pathname === '/api/plan') return json(await plan(e.DB, b))

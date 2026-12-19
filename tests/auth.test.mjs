@@ -28,6 +28,7 @@ test('Worker Access JWT, origin and isolation', async () => {
       // Keep request mocks isolated from pending Durable Object alarms.
       env=Object.create(env)
       env.AI={run:async(model,q)=>{
+       if(q.messages?.[1]?.content?.[0]?.text?.includes('Public result'))return {response:'Combined answer [1]',usage:{input_tokens:20,output_tokens:3}}
        if(q.messages?.[1]?.content?.[1]?.type==='image_url')return {response:'Image analyzed',usage:{input_tokens:2,output_tokens:3}}
        if(model.includes('bge-m3')){
          if(q.text[0].startsWith('Clarify')) throw Error('Unavailable')
@@ -36,6 +37,10 @@ test('Worker Access JWT, origin and isolation', async () => {
        return {answers:{level:'hard'},usage:{input_tokens:12}}
       },
        gateway:()=>({run:async ({provider,headers,query})=>{
+       if(query.tools){
+         if(provider!=='openai'||query.store!==false||query.tools[0].external_web_access!==true||query.max_tool_calls!==1||JSON.stringify(query).includes('screenshot')||JSON.stringify(query).includes('base64'))throw Error('private data')
+         return Response.json({status:'completed',usage:{input_tokens:100,output_tokens:10},output:[{type:'web_search_call',status:'completed'},{type:'message',content:[{type:'output_text',text:'Public result',annotations:[{type:'url_citation',url:'javascript:alert(1)'},...(query.input==='public news'?[{type:'url_citation',url:'https://example.org/news',title:'News'}]:[])]}]}]})
+       }
        if(query.max_tokens===512 || query.max_output_tokens===512){
          await env.DB.prepare("INSERT INTO mock_calls VALUES(?)").bind(provider).run()
        }
@@ -54,6 +59,7 @@ test('Worker Access JWT, origin and isolation', async () => {
     compatibilityDate: '2026-07-01',
     bindings: {
       VAULT: Buffer.alloc(32, 77).toString('base64'),
+      ACCOUNT: 'a'.repeat(32),
       AUD: 'workspace',
       ISSUER: iss,
       OWNER: 'owner@example.org',
@@ -62,6 +68,16 @@ test('Worker Access JWT, origin and isolation', async () => {
     d1Databases: ['DB'],
     durableObjects: { RUNNER: 'Runner', AGENT: 'Agent' },
     outboundService: async (r) => {
+      if (r.url.startsWith('https://api.cloudflare.com/client/v4/accounts')) {
+        assert.equal(r.headers.get('authorization'), 'Bearer ' + 's'.repeat(40))
+        if (r.url.includes('/accounts?'))
+          return Response.json({ success: true, result: [{ id: 'a'.repeat(32), name: 'Demo' }] })
+        assert.ok(r.url.includes('a'.repeat(32)))
+        return Response.json({
+          success: true,
+          result: r.url.endsWith('/workers/scripts') ? [{ id: 'sample' }] : [],
+        })
+      }
       if (r.url === 'https://api.openai.com/v1/models')
         return Response.json({ data: [{ id: 'gpt-6.3-astra' }] })
       if (r.url === 'https://api.x.ai/v1/models') return new Response('private', { status: 401 })
@@ -321,9 +337,9 @@ test('Worker Access JWT, origin and isolation', async () => {
     assert.equal((await post('cache/mode', { project: '11', mode: 'invalid' })).ok, false)
     assert.equal((await post('cache/mode', { project: '11', mode: 'off' })).ok, true)
     assert.equal((await (await post('project', { id: '11' })).json()).project.cacheMode, 'off')
-    const upload = async (origin = domain, type = 'image/jpeg') => {
+    const upload = async (origin = domain, type = 'image/jpeg', webQuery = undefined) => {
       const f = new FormData()
-      f.set('meta', JSON.stringify({ kind: 'summary', task: 'Explain this screenshot' }))
+      f.set('meta', JSON.stringify({ kind: 'summary', task: 'Explain this screenshot', webQuery }))
       f.set('image', new Blob([new Uint8Array([255, 216, 255, 224, 10, 22])], { type }), 'preview.jpg')
       const req = new Request(domain + '/api/media', {
         method: 'POST',
@@ -339,6 +355,45 @@ test('Worker Access JWT, origin and isolation', async () => {
     assert.equal((await upload('https://other.org')).status, 403)
     assert.equal((await upload(domain, 'text/plain')).status, 400)
     assert.deepEqual(await (await upload()).json(), { answer: 'Image analyzed', transcript: '' })
+    const combinedWeb = await (await upload(domain, 'image/jpeg', 'public news')).json()
+    assert.equal(combinedWeb.answer, 'Combined answer [1]')
+    assert.deepEqual(combinedWeb.web.sources, [{ url: 'https://example.org/news', title: 'News' }])
+    assert.equal((await db.prepare("SELECT cost FROM telemetry WHERE mode='web'").first()).cost, 0.0112)
+    assert.match((await (await upload(domain, 'image/jpeg', 'uncited')).json()).error, /citations/)
+    assert.equal((await upload(domain, 'image/jpeg', 'Bearer ' + 's'.repeat(40))).status, 400)
+    const token = 's'.repeat(40)
+    const storeCloud = () =>
+      mf.dispatchFetch(domain + '/api/fleet', {
+        method: 'POST',
+        headers: {
+          ...owner,
+          origin: domain,
+          'x-orange': '1',
+          'Content-Type': 'application/json',
+          'X-Deploy-Token': token,
+        },
+        body: JSON.stringify({ op: 'list', save: true }),
+      })
+    const storedCloud = () =>
+      db.prepare("SELECT value FROM settings WHERE key='key-cloudflare'").first('value')
+    const loaded = await (await storeCloud()).json()
+    assert.equal(loaded.saved, true, JSON.stringify(loaded))
+    assert.equal(loaded.account, 'a'.repeat(32))
+    assert.ok(!JSON.stringify(loaded).includes(token))
+    const cipher = await storedCloud()
+    assert.ok(cipher && !cipher.includes(token))
+    await storeCloud()
+    assert.notEqual(await storedCloud(), cipher)
+    const savedList = await (await post('fleet', { op: 'list', useSaved: true })).json()
+    assert.equal(savedList.items[0].name, 'sample')
+    assert.equal(
+      (await post('fleet', { op: 'list', account: 'b'.repeat(32), useSaved: true })).status,
+      400,
+    )
+    assert.equal((await post('fleet', { op: 'rollback', useSaved: true })).status, 400)
+    assert.equal((await post('fleet', { op: 'forget' })).ok, true)
+    assert.equal(await storedCloud(), null)
+    assert.equal((await post('fleet', { op: 'list', useSaved: true })).status, 400)
   } finally {
     await mf.dispose()
   }

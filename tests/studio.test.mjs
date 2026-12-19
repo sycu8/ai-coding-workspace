@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { build } from 'esbuild'
 import { readFileSync } from 'node:fs'
 import { Miniflare } from 'miniflare'
-import { fleet } from '../src/fleet.ts'
+import { fleet, inventory } from '../src/fleet.ts'
 const bundle = await build({
   entryPoints: ['src/studio.ts'],
   platform: 'node',
@@ -189,6 +189,50 @@ test('Fleet paginates Pages independently, normalizes tokens and isolates permis
     assert.doesNotMatch(partial.errors[0], /demo/)
     await assert.rejects(fleet(env, 'demo', { op: 'rollback', account }), /read-only/)
     await assert.rejects(fleet(env, 'demo', { op: 'list', account: '../invalid' }), /account ID/)
+  } finally {
+    global.fetch = orig
+  }
+})
+
+test('Account discovery requires selection before saving and supports scoped tokens', async () => {
+  const orig = global.fetch,
+    env = { ACCOUNT: 'a'.repeat(32) },
+    token = 't'.repeat(40)
+  let writes = 0,
+    requests = 0,
+    restricted = false,
+    deny = false
+  try {
+    global.fetch = async (url) => {
+      if (url.includes('/accounts?')) {
+        if (restricted) return new Response('', { status: 403 })
+        const page = Number(url.split('page=').at(-1))
+        return Response.json({
+          success: true,
+          result: [{ id: String(page).repeat(32), name: 'Test' }],
+          result_info: { total_pages: 2 },
+        })
+      }
+      requests++
+      if (deny) return new Response('', { status: 403 })
+      return Response.json({ success: true, result: [] })
+    }
+    const list = (account) =>
+      inventory(env, token, { op: 'list', save: true, account }, async () => {
+        writes++
+      })
+    const choices = await list()
+    assert.equal(choices.accounts.length, 2)
+    assert.equal(requests, 0)
+    assert.equal(writes, 0)
+    assert.ok((await list(choices.accounts[1].id)).readOnly)
+    assert.equal(writes, 1)
+    restricted = true
+    assert.match((await list()).notice, /workspace account/)
+    assert.equal(writes, 2)
+    deny = true
+    assert.equal((await list()).saved, false)
+    assert.equal(writes, 2)
   } finally {
     global.fetch = orig
   }
