@@ -1,3 +1,4 @@
+import { readDocuments, openResearch } from './research'
 import { cacheReport, queue, trends } from './operations.js'
 export function graph(paths, files) {
   const known = new Set(paths),
@@ -632,11 +633,12 @@ export function center(ctx, initial = 'home') {
       const Speech = window.SpeechRecognition || window.webkitSpeechRecognition
       const doc = panel(
         box,
-        'Read a document',
-        'Send a PDF, DOCX, XLSX or CSV up to 8 MB to the Worker for text extraction.',
+        'Compare documents',
+        'Up to 5 PDF, DOCX, XLSX or CSV files, 8 MB each. Review text or analyze together.',
       )
       const file = field(doc, 'Select file', 'file')
       file.accept = '.pdf,.docx,.xlsx,.csv'
+      file.multiple = true
       const design = panel(
         box,
         'Figma',
@@ -662,19 +664,16 @@ export function center(ctx, initial = 'home') {
         })
       else add(audio, 'p', 'Unavailable. Try keyboard dictation.')
       button(doc, 'Extract text', async () => {
-        const f = file.files[0]
-        if (!f || f.size > 8000000) throw Error('Choose a file up to 8 MB.')
-        const r = await fetch('/api/document', {
-          method: 'POST',
-          headers: { 'X-Orange': '1', 'X-Document': f.name.split('.').pop().toLowerCase() },
-          redirect: 'error',
-          body: f,
-        })
-        const d = await r.json()
-        if (!r.ok) throw Error(d.error)
-        set(d.text)
-        if (d.truncated) add(doc, 'p', 'Limited to 16,000 characters.')
+        const rows = await readDocuments(file.files)
+        set(
+          rows
+            .map((d) => '## ' + d.name + (d.truncated ? ' (truncated)' : '') + '\n' + d.text)
+            .join('\n\n'),
+        )
       })
+      button(doc, 'Analyze together', () =>
+        openResearch(dialog, popup, api, s.project, 'off', Array.from(file.files)),
+      )
       button(design, 'Read design', async () =>
         set((await external('figma', key, 'X-Figma-Token', { url: url.value })).text),
       )

@@ -66,6 +66,16 @@ Open **Control center → Cloudflare → Workers and Pages** and paste a token w
 
 Select **Encrypt and save for future reads** before loading the list to save the account and token together after at least one service succeeds. The workspace keeps one encrypted credential in D1 using the existing AES-GCM vault. Leave the token blank to reuse it for inventory, history and Cloudflare resource reads. **Remove saved token** deletes the local copy. Replacing or deleting it does not revoke it at Cloudflare. Deployment and rollback still require a fresh token. Other accounts are read-only.
 
+### Research workspace
+
+Use **Standard** above the composer to open a separate workspace. Clef 2 decides whether the public topic needs a live lookup. A blank public topic keeps the analysis on Workers AI. In AI Studio, enable **AI Web Search** and check **Auto** for the same behavior on images and video. The ordinary chat flow does not start a web search.
+
+Choose **Deep Research** for two parallel searches covering primary sources and independent checks. Review the public topic, then press **Run Deep Research**. The report identifies partial results and single-domain coverage, combines the evidence with private materials on Workers AI and lists links with retrieval times. Use **Print / Save PDF** to export only the report. Closing the dialog discards unsaved results. Requests already sent may still incur charges.
+
+Select **Save to library** to keep the named report, findings and source links in D1. Each project has a separate library. Reports saved outside a project are in the workspace library. The app excludes the original files and private question from storage, though the generated report may quote them. Use **Library** to search titles, reopen or delete a report. Opening and printing a saved report makes no model calls. **Reuse as context** includes up to 16,000 characters of the dated report and its links in the next private analysis, leaving room for four additional documents.
+
+For private document comparisons, use **Control center → Documents → Analyze together**. Select up to five PDF, DOCX, XLSX or CSV files, each up to 8 MB. The Worker extracts up to 16,000 characters per file and marks truncated entries. A scanned or encrypted document may have no readable text. Only the public topic and fixed search instructions are sent to OpenAI. File contents, names and the private question are excluded from the search request.
+
 ### AI Web Search
 
 Choose an image or video in **AI Studio**, enable **AI Web Search** and enter a separate public query. For example, use `VN-Index latest close, trading date and market news`. Keep account numbers and private context out of this field. The app sends the public query to OpenAI Responses via AI Gateway with live web access. It uses the saved OpenAI API key and allows one search tool call per request. Search fees and model token charges apply. The app records estimated cost in the web category.

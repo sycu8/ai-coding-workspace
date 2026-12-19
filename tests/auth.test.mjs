@@ -28,6 +28,8 @@ test('Worker Access JWT, origin and isolation', async () => {
       // Keep request mocks isolated from pending Durable Object alarms.
       env=Object.create(env)
       env.AI={run:async(model,q)=>{
+       if(q.questions?.web)return {answers:{web:{choice:q.state==='news'?'yes':'no'}},usage:{input_tokens:3}}
+       if(q.messages?.[0]?.content?.startsWith('Write a concise research report'))return {response:'Research result',usage:{input_tokens:10,output_tokens:2}}
        if(q.messages?.[1]?.content?.[0]?.text?.includes('Public result'))return {response:'Combined answer [1]',usage:{input_tokens:20,output_tokens:3}}
        if(q.messages?.[1]?.content?.[1]?.type==='image_url')return {response:'Image analyzed',usage:{input_tokens:2,output_tokens:3}}
        if(model.includes('bge-m3')){
@@ -39,7 +41,7 @@ test('Worker Access JWT, origin and isolation', async () => {
        gateway:()=>({run:async ({provider,headers,query})=>{
        if(query.tools){
          if(provider!=='openai'||query.store!==false||query.tools[0].external_web_access!==true||query.max_tool_calls!==1||JSON.stringify(query).includes('screenshot')||JSON.stringify(query).includes('base64'))throw Error('private data')
-         return Response.json({status:'completed',usage:{input_tokens:100,output_tokens:10},output:[{type:'web_search_call',status:'completed'},{type:'message',content:[{type:'output_text',text:'Public result',annotations:[{type:'url_citation',url:'javascript:alert(1)'},...(query.input==='public news'?[{type:'url_citation',url:'https://example.org/news',title:'News'}]:[])]}]}]})
+         return Response.json({status:'completed',usage:{input_tokens:100,output_tokens:10},output:[{type:'web_search_call',status:'completed'},{type:'message',content:[{type:'output_text',text:'Public result',annotations:[{type:'url_citation',url:'javascript:alert(1)'},...(query.input.endsWith('news')?[{type:'url_citation',url:'https://example.org/news',title:'News'}]:[])]}]}]})
        }
        if(query.max_tokens===512 || query.max_output_tokens===512){
          await env.DB.prepare("INSERT INTO mock_calls VALUES(?)").bind(provider).run()
@@ -337,9 +339,17 @@ test('Worker Access JWT, origin and isolation', async () => {
     assert.equal((await post('cache/mode', { project: '11', mode: 'invalid' })).ok, false)
     assert.equal((await post('cache/mode', { project: '11', mode: 'off' })).ok, true)
     assert.equal((await (await post('project', { id: '11' })).json()).project.cacheMode, 'off')
-    const upload = async (origin = domain, type = 'image/jpeg', webQuery = undefined) => {
+    const upload = async (
+      origin = domain,
+      type = 'image/jpeg',
+      webQuery = undefined,
+      autoWeb = false,
+    ) => {
       const f = new FormData()
-      f.set('meta', JSON.stringify({ kind: 'summary', task: 'Explain this screenshot', webQuery }))
+      f.set(
+        'meta',
+        JSON.stringify({ kind: 'summary', task: 'Explain this screenshot', webQuery, autoWeb }),
+      )
       f.set('image', new Blob([new Uint8Array([255, 216, 255, 224, 10, 22])], { type }), 'preview.jpg')
       const req = new Request(domain + '/api/media', {
         method: 'POST',
@@ -394,6 +404,48 @@ test('Worker Access JWT, origin and isolation', async () => {
     assert.equal((await post('fleet', { op: 'forget' })).ok, true)
     assert.equal(await storedCloud(), null)
     assert.equal((await post('fleet', { op: 'list', useSaved: true })).status, 400)
+    const skipped = await (await upload(domain, 'image/jpeg', 'stable', true)).json()
+    assert.match(skipped.lookup, /No lookup/)
+    assert.equal(skipped.web, undefined)
+    assert.equal((await (await upload(domain, 'image/jpeg', 'news', true)).json()).web.sources.length, 1)
+    const report = await (
+      await post('research', { mode: 'deep', topic: 'news', question: 'private screenshot' })
+    ).json()
+    assert.equal(report.findings.length, 2)
+    assert.equal(report.answer, 'Research result')
+    assert.equal(report.sources.length, 1)
+    const library = async (op, body = {}) => post('research/library', { op, ...body })
+    const snapshot = {
+      ...report,
+      title: 'Đối chiếu · Project review',
+      level: 'deep',
+      question: 'private screenshot',
+      documents: [{ text: 'private document' }],
+    }
+    const { id } = await (await library('save', { project: '11', report: snapshot })).json()
+    assert.ok(id)
+    assert.equal((await library('get', { id })).status, 400)
+    assert.equal((await (await library('delete', { id })).json()).deleted, false)
+    const copy = await (await library('get', { project: '11', id })).json()
+    assert.deepEqual(copy.sources, report.sources)
+    assert.doesNotMatch(JSON.stringify(copy), /private screenshot|private document/)
+    const found = await (await library('list', { project: '11', search: 'REVIEW' })).json()
+    assert.equal(found.items.length, 1)
+    assert.equal(
+      (await (await library('list', { project: '11', search: 'doi chieu' })).json()).items.length,
+      1,
+    )
+    assert.equal(found.items[0].answer, undefined)
+    assert.equal(
+      (
+        await library('save', {
+          report: { ...snapshot, sources: [{ title: 'Unsafe', url: 'javascript:alert(1)' }] },
+        })
+      ).status,
+      400,
+    )
+    assert.equal((await (await library('delete', { project: '11', id })).json()).deleted, true)
+    assert.equal((await library('get', { project: '11', id })).status, 400)
   } finally {
     await mf.dispose()
   }

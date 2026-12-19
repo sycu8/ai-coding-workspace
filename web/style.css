@@ -1429,7 +1429,122 @@ pre {
   color: #5e615c;
 }
 
-#webSources { overflow-wrap:anywhere; font-size:0.9rem; padding:12px 0; }
-#webSources a { display:inline-block; padding:7px 0; color:inherit; text-decoration:underline; }
-#webSources details { padding:8px 0; white-space:pre-wrap; }
-#accountChoices select {max-width:100%}
+#webSources {
+  overflow-wrap: anywhere;
+  font-size: 0.9rem;
+  padding: 12px 0;
+}
+#webSources a {
+  display: inline-block;
+  padding: 7px 0;
+  color: inherit;
+  text-decoration: underline;
+}
+#webSources details {
+  padding: 8px 0;
+  white-space: pre-wrap;
+}
+#accountChoices select {
+  max-width: 100%;
+}
+.researchActions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.researchActions button {
+  font-size: 12px;
+  font-weight: 600;
+  border: 1px solid var(--line);
+  padding: 6px 9px;
+  border-radius: 16px;
+  color: #586057;
+}
+.researchActions button[aria-pressed='true'] {
+  background: #fff1e6;
+  color: #9e380e;
+  border-color: #f5a67c;
+}
+#popup:has(#research) {
+  max-width: min(650px, 94vw);
+}
+#popup #research [hidden],
+#printResearch {
+  display: none;
+}
+#research textarea {
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  margin: 6px 0 12px;
+  padding: 10px;
+}
+#research #fileNames {
+  font-size: 13px;
+  margin-bottom: 12px;
+  overflow-wrap: anywhere;
+}
+#researchResult,
+#printResearch {
+  overflow-wrap: anywhere;
+  line-height: 1.55;
+  font-size: 15px;
+}
+#researchResult section,
+#printResearch section {
+  white-space: pre-wrap;
+  margin: 14px 0;
+}
+#researchResult a,
+#printResearch a {
+  display: block;
+  padding: 5px 0;
+}
+@media print {
+  body:has(#printResearch) > :not(#printResearch) {
+    display: none !important;
+  }
+  html:has(#printResearch),
+  body:has(#printResearch),
+  body #printResearch {
+    display: block !important;
+    height: auto !important;
+    overflow: visible !important;
+    width: auto !important;
+    color: #111;
+    background: white;
+  }
+  #printResearch a:after {
+    content: ' (' attr(href) ')';
+  }
+  #printResearch h2,
+  #printResearch h3 {
+    break-after: avoid;
+  }
+}
+.libraryRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-bottom: 1px solid var(--line);
+  padding: 7px 0;
+}
+.libraryRow button:first-child {
+  flex: 1;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.libraryRow button:last-child {
+  color: #963713;
+}
+#showLibrary[aria-expanded='true'] {
+  background: #fff1e6;
+  border-color: #f5a67c;
+}
+#reportControls {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+#reportControls button {
+  background: var(--light);
+  margin: 2px;
+}

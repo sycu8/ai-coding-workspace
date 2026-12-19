@@ -1,3 +1,4 @@
+import { decideWeb } from './research'
 import type { Evidence } from './live-search'
 import { clean, models } from './core'
 import { project, events, secretPattern } from './projects'
@@ -34,7 +35,7 @@ export async function mediaForm(req: Request) {
   }).formData()
   const meta = form.get('meta')
   if (typeof meta !== 'string' || meta.length > 9000) throw Error('Invalid media details.')
-  const { project, task, kind, webQuery } = JSON.parse(meta)
+  const { project, task, kind, webQuery, autoWeb } = JSON.parse(meta)
   async function part(name: string, type: string, max: number) {
     const f = form.get(name)
     if (f === null) return
@@ -52,6 +53,7 @@ export async function mediaForm(req: Request) {
     task,
     kind,
     webQuery,
+    autoWeb,
     image: image ? 'data:image/jpeg;base64,' + image : undefined,
     audio: await part('audio', 'audio/wav', 3840044),
   }
@@ -65,7 +67,12 @@ export async function analyze(
   const id = b.project ? (await project(e.DB, b.project)).id : undefined
   if (
     b.webQuery !== undefined &&
-    (!search || typeof b.webQuery !== 'string' || !b.webQuery.trim() || b.kind !== 'summary')
+    (!search ||
+      typeof b.webQuery !== 'string' ||
+      !b.webQuery.trim() ||
+      b.webQuery.length > 300 ||
+      secretPattern.test(b.webQuery) ||
+      b.kind !== 'summary')
   )
     throw Error('Use a public search query with image or video summary.')
   if (b.kind === 'speech' && !b.audio) throw Error('Audio required.')
@@ -117,9 +124,14 @@ export async function analyze(
     return { answer: transcript, transcript: '' }
   }
   let web: Evidence | undefined
+  let decision
   if (b.webQuery) {
     await checkBudget(e.DB, id)
-    web = await search!(b.webQuery, id)
+    if (b.autoWeb === true) decision = await decideWeb(e, b.webQuery, meter, id)
+    if (!decision || decision.useWeb) {
+      if (decision) await checkBudget(e.DB, id)
+      web = await search!(b.webQuery, id)
+    }
   }
   const saving = await checkBudget(e.DB, id)
   const goal = web
@@ -144,7 +156,16 @@ export async function analyze(
       {
         role: 'user',
         content: [
-          { type: 'text', text: JSON.stringify({ request: b.task, transcript, web }) },
+          {
+            type: 'text',
+            text: JSON.stringify({
+              request: b.task,
+              transcript,
+              web,
+              topic: b.webQuery,
+              lookup: decision?.reason,
+            }),
+          },
           { type: 'image_url', image_url: { url: b.image } },
         ],
       },
@@ -156,7 +177,12 @@ export async function analyze(
   const answer = r.response || r.choices?.[0]?.message?.content
   if (typeof answer !== 'string' || !answer.trim() || secretPattern.test(answer))
     throw Error('No safe result to display.')
-  return { answer: answer.slice(0, 10000), transcript, ...(web ? { web } : {}) }
+  return {
+    answer: answer.slice(0, 10000),
+    transcript,
+    ...(decision ? { lookup: decision.reason } : {}),
+    ...(web ? { web } : {}),
+  }
 }
 type Snapshot = {
   team?: { id: string; path: string; text: string; commit: string }[]
