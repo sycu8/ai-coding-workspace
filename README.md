@@ -46,7 +46,7 @@ Each GitHub repository gets its own project. Pick a file and try a focused reque
 
 ## Workers AI routing
 
-**Workers AI · Smart** uses local rules to avoid a paid classification request. Ask defaults to Workers AI. In Agent mode with both provider keys saved, **GPT + Grok** uses GPT-6.3 Astra to plan, Grok 4.7 to edit and Gemma to review. Quota errors can hand the task to the other provider before falling back to Workers AI. A manual selection takes priority. Choose **Workers AI · Smart** for Gemma planning and review with GLM edits. On a quota error before output starts, GLM or Granite can fall back to Gemma. Select **Auto · Adaptive (all providers)** to make configured external providers available for supported tasks.
+**Workers AI** uses local rules to avoid a paid classification request. Ask defaults to Workers AI. In Agent mode with both provider keys saved, **GPT + Grok** uses GPT-6.3 Astra to plan, Grok 4.7 to edit and Gemma to review. Quota errors can hand the task to the other provider before falling back to Workers AI. A manual selection takes priority. Choose **Workers AI** for Gemma planning and review with GLM edits. On a quota error before output starts, GLM or Granite can fall back to Gemma. Select **Auto · All** to make configured external providers available for supported tasks.
 
 **Adaptive routing** applies to Auto. Clef 2 classifies the task when external keys are available. Simple tasks prefer Workers AI. Hard tasks prefer available external models. Planning and coding share one classification. Ranking uses priced project calls for the same task type over the last seven days within the current Vietnam billing month. It requires at least three completed samples per candidate and at least two eligible candidates including the default. It weighs cost, latency and ratings at 50/30/20 for simple tasks and 25/30/45 for hard tasks. Ask latency includes time to first token when available. Missing telemetry keeps the default. Quota failover still applies.
 
@@ -68,7 +68,7 @@ Select **Encrypt and save for future reads** before loading the list to save the
 
 ### Research workspace
 
-Use **Standard** above the composer to open a separate workspace. Clef 2 decides whether the public topic needs a live lookup. A blank public topic keeps the analysis on Workers AI. In AI Studio, enable **AI Web Search** and check **Auto** for the same behavior on images and video. The ordinary chat flow does not start a web search.
+Use **+ → Standard research** in the composer to open a separate workspace. Clef 2 decides whether the public topic needs a live lookup. A blank public topic keeps the analysis on Workers AI. In AI Studio, enable **AI Web Search** and check **Auto** for the same behavior on images and video. The ordinary chat flow does not start a web search.
 
 Choose **Deep Research** for two parallel searches covering primary sources and independent checks. Review the public topic, then press **Run Deep Research**. The report identifies partial results and single-domain coverage, combines the evidence with private materials on Workers AI and lists links with retrieval times. Use **Print / Save PDF** to export only the report. Closing the dialog discards unsaved results. Requests already sent may still incur charges.
 
@@ -131,11 +131,23 @@ The coordinator checks the combined files once, verifies the GitHub snapshot and
 
 The queue polls every two seconds during active work. Each specialist shows its assignment, state, model, reported tokens and estimated cost. Separate routing, embedding and synthesis calls are excluded from the specialist totals. Open Costs for project usage.
 
+## Workspace navigation
+
+Press **Ctrl/⌘ + Shift + P** or open the search icon to find a command or a file by name. Use the arrow keys and Enter to choose a result. On a phone, tap **More** for the same search, including Terminal and Changes & diff. Use **+** beside the prompt for attachments and on-demand Standard or Deep research.
+
+Switch projects from the repository name. Each open project keeps its draft, selected model, mode, terminal output and editor tab in this browser session. Save edits before reloading or signing out.
+
+## Long-term project memory
+
+Open **Project memory** to record architecture, decisions and milestones. Use **Remember last answer** to review an excerpt before saving. Search saved tasks and answers in **Project history** and promote useful excerpts to entries. Entries stay with the GitHub repository ID across renames.
+
+D1 stores up to 40 entries per project, each up to 600 characters. Pin up to two. Project prompts include up to three entries in total, with pins first and remaining slots selected by keyword overlap. Relevant entries can reach the selected model providers. Keep credentials out of notes. Deleting a note leaves past tasks and answers intact. Concurrent edits require reopening memory to avoid overwriting a newer version.
+
 ## Shared agent memory
 
 The coordinator sends one retrieval request per brief when eligible vectors exist. Specialists reuse a compact D1 history entry and up to two Vectorize matches scoped to the repository and commit. Later waves receive short findings from earlier waves. Successful team runs can embed a short summary using BGE-M3 and keep the last eight summaries per repository. Embedding calls may incur usage charges. Without Vectorize the workspace still uses D1 history.
 
-Use **Project → Vectorize memory → Reindex** to include open file excerpts and refresh the snapshot. **Clear index** removes the project vectors and snapshot. D1 project history is separate. A later team run can create a new index.
+Use **Project memory → Repository index → Reindex** to include open file excerpts and refresh the snapshot. **Clear index** removes the project vectors and snapshot. D1 project history is separate. A later team run can create a new index.
 
 ## Mobile
 

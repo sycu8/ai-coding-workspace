@@ -1548,3 +1548,183 @@ pre {
   background: var(--light);
   margin: 2px;
 }
+
+#projectQuick {
+  display: none;
+  max-width: 65%;
+  font-weight: 600;
+}
+#quickName {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#commandList {
+  max-height: 55dvh;
+  overflow: auto;
+  scroll-padding: 4px;
+}
+#commandList button {
+  width: 100%;
+  justify-content: flex-start;
+  gap: 12px;
+  text-align: left;
+  padding: 11px 12px;
+  min-height: 43px;
+}
+#commandList button span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#commandList button.selected {
+  background: #fff1e7;
+  color: #a23b0d;
+}
+#commandList svg {
+  width: 17px;
+  height: 17px;
+}
+#popup:has(#findCommand) {
+  padding: 16px;
+}
+#popup:has(#memoryEditor) {
+  max-width: min(94vw, 570px);
+}
+#memoryEditor {
+  margin: 18px 0 8px;
+}
+.memHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+#memoryEditor details {
+  overflow-wrap: anywhere;
+  margin: 7px 0;
+}
+#memoryEditor textarea,
+#conventions textarea {
+  max-height: 28dvh;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  margin: 10px 0;
+}
+#memKind {
+  margin-top: 8px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+}
+#memList p {
+  white-space: pre-wrap;
+}
+#memEvents pre {
+  white-space: pre-wrap;
+  max-height: 32dvh;
+  overflow: auto;
+}
+#memForm .row {
+  margin-top: 10px;
+}
+#memoryEditor summary {
+  font-weight: 500;
+}
+#memForm > summary {
+  color: #b4420a;
+}
+#personal {
+  padding: 0;
+}
+.welcome h1 {
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+#thread .bubble pre {
+  overflow: auto;
+  max-width: 100%;
+}
+#thread .bubble table {
+  display: block;
+  overflow: auto;
+}
+#task {
+  min-height: 48px;
+  line-height: 1.5;
+}
+#context {
+  display: flex;
+  gap: 5px;
+  min-width: 0;
+}
+#context button {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#context:empty {
+  display: none;
+}
+#composer {
+  box-shadow:
+    0 6px 24px #1b201609,
+    0 1px 3px #1b201609;
+}
+#composer:focus-within {
+  border-color: #e79869;
+  box-shadow: 0 0 0 3px #f461230d;
+}
+@media (max-width: 760px) {
+  #layout main .top button:first-child,
+  main .top button[data-act='commands'],
+  #title {
+    display: none;
+  }
+  #projectQuick {
+    display: flex;
+  }
+  #mobile button.active {
+    color: #b4410a;
+    font-weight: 600;
+  }
+  #mobile button {
+    font-size: 11px;
+  }
+  #layout main .top {
+    border-bottom: 0;
+    padding: 0 12px;
+  }
+  #thread .welcome p {
+    max-width: 265px;
+  }
+  #composer .row > button {
+    min-height: 40px;
+    min-width: 40px;
+  }
+  #composer #mode {
+    min-width: 0;
+  }
+  #composer #model {
+    min-width: 0;
+    max-width: min(37vw, 145px);
+  }
+  #composer {
+    padding: 9px 10px;
+    margin: 0 12px;
+  }
+  .note {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  #popup:has(#findCommand) {
+    width: 100%;
+    max-width: 100%;
+    margin: auto 0 0;
+    border-radius: 22px 22px 0 0;
+    padding-bottom: calc(16px + env(safe-area-inset-bottom));
+  }
+  #popup textarea {
+    font-size: 16px;
+  }
+}

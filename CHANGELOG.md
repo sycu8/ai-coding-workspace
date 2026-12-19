@@ -1,3 +1,10 @@
+# Orange Code v1.8.0-beta.1
+
+- Search commands and files in one place. Use More on mobile or Ctrl/⌘ + Shift + P on desktop.
+- Restore drafts, model selection, terminal output and tabs when switching repositories.
+- Capture architecture, decisions and milestones in project memory. Pin rules, search task history and review excerpts before saving.
+- Keep Standard and Deep research available on demand through the attachment menu.
+
 # Orange Code v1.7.0
 
 - Choose Standard or Deep. Save, search, reopen, reuse and delete reports in a project-specific Research Library.

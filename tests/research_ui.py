@@ -31,6 +31,7 @@ with sync_playwright() as pl:
    r.fulfill(json=dict(reason='Test coverage',answer='Verified test report [1]',created='2026-12-19T10:00:00Z',sources=[dict(url='https://example.org/report',title='Evidence')],findings=[dict(role='Primary evidence',summary='Test fact',references=[1],checkedAt='2026-12-19')]))
   p.route('**/api/research',analyze)
   p.route('**/api/document',lambda r:r.fulfill(json=dict(text='Read '+r.request.headers['x-document'],truncated=False)))
+  p.click('[data-act=upload]')
   p.click('[data-act=autoWeb]')
   assert p.get_attribute('#deepLookup','aria-pressed')=='false'
   p.fill('#topic','news')
@@ -38,6 +39,7 @@ with sync_playwright() as pl:
   p.wait_for_selector('#printReport:visible')
   assert requests[-1]['mode']=='standard'
   p.keyboard.press('Escape')
+  p.click('[data-act=upload]')
   p.click('[data-act=deepResearch]')
   assert p.get_attribute('#deepLookup','aria-pressed')=='true'
   assert len(requests)==1
@@ -62,6 +64,7 @@ with sync_playwright() as pl:
   p.click('#saveReportCopy')
   p.wait_for_selector('#saveReportCopy',state='hidden')
   p.keyboard.press('Escape')
+  p.click('[data-act=upload]')
   p.click('[data-act=researchLibrary]')
   p.click('.libraryRow button:first-child')
   p.wait_for_selector('#printReport:visible')

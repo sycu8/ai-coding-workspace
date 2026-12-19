@@ -34,7 +34,16 @@ import {
   claimJob,
   historyStart,
 } from './monitor'
-import { project, sync, events, enrich, remember, secretPattern } from './projects'
+import {
+  project,
+  sync,
+  events,
+  enrich,
+  remember,
+  secretPattern,
+  knowledge,
+  updateKnowledge,
+} from './projects'
 import { measure, prompt, runKey } from './benchmark'
 import { validate, ddl } from './schema'
 import { install, pythonCmd, viteCmd, publish } from './build'
@@ -1334,6 +1343,18 @@ export default {
         if (b.save && token) await vault(e, 'github', token)
         return json(result)
       }
+      if (u.pathname === '/api/knowledge') return json(await updateKnowledge(e.DB, b))
+      if (u.pathname === '/api/project-history') {
+        const p = await project(e.DB, b.project)
+        if (typeof b.query !== 'string' || !b.query.trim() || b.query.length > 100)
+          throw Error('Enter up to 100 characters.')
+        const rows = await e.DB.prepare(
+          'SELECT created,sha,task,answer,route FROM project_events WHERE project=? AND (instr(lower(task),lower(?))>0 OR instr(lower(answer),lower(?))>0) ORDER BY created DESC LIMIT 20',
+        )
+          .bind(p.id, b.query.trim(), b.query.trim())
+          .all()
+        return json(rows.results)
+      }
       if (u.pathname === '/api/project') {
         const p = await project(e.DB, b.id)
         if (b.notes !== undefined) {
@@ -1346,6 +1367,7 @@ export default {
         }
         return json({
           project: p,
+          knowledge: await knowledge(e.DB, p.id),
           events: await events(e.DB, p.id),
           vector: await vectorStatus(e, p.id),
         })
