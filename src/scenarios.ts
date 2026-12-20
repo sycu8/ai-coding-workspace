@@ -58,15 +58,21 @@ function focusOf(task: string) {
   return intent.filter(([, re]) => re.test(task)).map(([key]) => key)
 }
 
-export function scenarioInput(targets: Target[], task: string) {
+export function scenarioInput(targets: Target[], task: string, prior: number[] = []) {
   const available = targets.map((t) => recipes[t.kind])
   return {
-    state: JSON.stringify({ available: available.map((r) => r.key), focus: focusOf(task) }),
+    state: JSON.stringify({
+      available: available.map((r) => r.key),
+      focus: focusOf(task),
+      ...(prior.length
+        ? { regression: targets.filter((t) => prior.includes(t.kind)).map((t) => recipes[t.kind].key) }
+        : {}),
+    }),
     questions: {
       scenario: {
         type: 'choice',
         instructions:
-          'Choose the most useful available interaction for the edit focus. Prefer a panel or tab with a verifiable state change when ambiguous.',
+          'Prioritize previous regressions, then choose the most useful available interaction for the edit focus. Prefer a panel or tab with a verifiable state change when ambiguous.',
         criteria: Object.fromEntries([
           ...available.map((r) => [r.key, r.description]),
           ['skip', 'No relevant interaction'],
@@ -94,12 +100,13 @@ function choice(answer: any) {
   const key = answer?.choice ?? answer?.value ?? answer?.answer ?? answer?.label ?? answer
   return typeof key === 'string' ? key : undefined
 }
-export function composeScenario(targets: Target[], answers: any, task: string) {
+export function composeScenario(targets: Target[], answers: any, task: string, prior: number[] = []) {
   const key = choice(answers?.scenario)
   const primary = targets.find((t) => recipes[t.kind].key === key)
-  if (!primary) return
-  const chosen = [primary]
-  if (choice(answers?.depth) === 'combined') {
+  const chosen = prior.flatMap((kind) => targets.filter((t) => t.kind === kind)).slice(0, 2)
+  if (primary && !chosen.includes(primary) && chosen.length < 2) chosen.push(primary)
+  if (!chosen.length) return
+  if (primary && chosen.length === 1 && choice(answers?.depth) === 'combined') {
     const focus = focusOf(task)
     const extra = targets.find((t) => t !== primary && focus.includes(recipes[t.kind].key))
     if (extra) chosen.push(extra)

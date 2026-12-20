@@ -101,6 +101,24 @@ export async function github(body: any, key: string, method: string, guard?: () 
       same: pr.head.repo?.id === meta.id,
     }
   }
+  if (method === 'browserTree') {
+    if (!/^[a-f0-9]{40}$/.test(sha) || !body.projectId) throw Error('Invalid preview revision.')
+    const meta = await call('')
+    if (String(meta.id) !== body.projectId || meta.archived) throw Error('Repository changed.')
+    const data = await call('/git/trees/' + sha + '?recursive=1')
+    if (data.truncated || !Array.isArray(data.tree)) throw Error('Incomplete preview tree.')
+    return new Map<string, string>(
+      data.tree
+        .filter(
+          (f: any) =>
+            f.type === 'blob' &&
+            ['100644', '100755'].includes(f.mode) &&
+            valid(f.path) &&
+            /\.(html?|css|[cm]?js)$/i.test(f.path),
+        )
+        .map((f: any) => [f.path, f.size <= 50000 ? f.sha : '']),
+    )
+  }
   if (method === 'snapshot' || method === 'indexTree') {
     const meta = await call('')
     if (

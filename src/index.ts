@@ -1,6 +1,8 @@
+import { pagesFor, type PageSource } from './pages'
+import { failure, regressionMemory, type History } from './regression'
 import { composeScenario, scenarioInput } from './scenarios'
 import { agentPrefs, parseFlow, type FlowStep } from './flow'
-import { discoverControls, documentFor, measureUI, previewGate } from './preview'
+import { discoverControls, documentFor, measureUI, previewGate, uiPath, type Finding } from './preview'
 import { parallelEdit } from './parallel'
 import { refreshApproved } from './approved'
 import { gateInput } from './auto'
@@ -755,9 +757,16 @@ async function generate(
     contextChars: JSON.stringify(chunks).length,
   }
 }
-async function planBrowserFlow(e: Env, b: any, html: string, step: (s: string) => Promise<void>) {
+async function planBrowserFlow(
+  e: Env,
+  b: any,
+  html: string,
+  step: (s: string) => Promise<void>,
+  prior: number[] = [],
+  entry = true,
+) {
   if (!b.project) return
-  const saved = parseFlow((await agentPrefs(e.DB, b.project, b.repo))?.flow ?? '')
+  const saved = entry ? parseFlow((await agentPrefs(e.DB, b.project, b.repo))?.flow ?? '') : []
   if (saved.length)
     return { steps: saved, label: saved.map(({ action, id }) => action + ' #' + id).join(', ') }
   // Leave optional planning out of savings mode. Baseline browser checks still run.
@@ -767,18 +776,46 @@ async function planBrowserFlow(e: Env, b: any, html: string, step: (s: string) =
   }
   await step('Detecting browser controls')
   const targets = await discoverControls(e.BROWSER!, html)
+  if (prior.some((kind) => !targets.some((t) => t.kind === kind)))
+    await step('UI regression · previous control unavailable')
   if (!targets.length) return
   const task = typeof b.task === 'string' ? b.task : ''
   const start = Date.now()
   const result = await (e.AI as any)
-    .run(models.clef, scenarioInput(targets, task), {
+    .run(models.clef, scenarioInput(targets, task, prior), {
       gateway: { id: e.GATEWAY, skipCache: true, collectLog: false },
     })
     .catch(() => null)
   if (result) await metric(e, 'clef', 'route', 'Browser flow', result.usage, start, null, b.project)
-  const scenario = composeScenario(targets, result?.answers, task)
+  const scenario = composeScenario(targets, result?.answers, task, prior)
   await step(scenario ? 'Clef 2 · ' + scenario.label : 'Browser flow · using basic checks')
   return scenario
+}
+
+function linkedSource(e: Env, b: any, manualKey?: string): PageSource | undefined {
+  if (!b.project || !b.repo || !b.sha || b.autonomous) return
+  const { repo, sha, project: projectId } = b
+  let key: string, tree: Promise<Map<string, string> | undefined> | undefined
+  async function open() {
+    key = manualKey ?? (await githubKey(e))
+    if (!key) return
+    return (await github({ repo, sha, projectId }, key, 'browserTree')) as Map<string, string>
+  }
+  const index = () => (tree ??= open())
+  const cache = new Map<string, string>()
+  return {
+    has: async (path) => (await index())?.has(path),
+    async read(path) {
+      const blob = (await index())?.get(path)
+      if (!blob) return
+      if (!cache.has(blob)) {
+        const file = (await github({ repo, sha, path, blob }, key, 'indexFile')) as { text: string }
+        if (!file.text && /\.html?$/i.test(path)) throw Error('Empty linked source.')
+        cache.set(blob, file.text)
+      }
+      return cache.get(blob)
+    },
+  }
 }
 
 async function browserCheck(
@@ -787,31 +824,96 @@ async function browserCheck(
   edit: any,
   step: (stage: string) => Promise<void>,
   repair = true,
+  manualKey?: string,
 ) {
-  let flow: FlowStep[] | undefined
-  let checks: string | undefined
+  const source = linkedSource(e, b, manualKey)
+  const plans = new Map<string, Awaited<ReturnType<typeof planBrowserFlow>>>()
+  const memory = b.project && b.repo ? regressionMemory(e.DB, b) : undefined
+  let history: History[] | undefined
   return previewGate(
     b,
     edit,
-    async (files, delta) => {
+    async (snapshot, delta) => {
       if (!e.BROWSER) throw Error('Missing Browser Run binding.')
-      const html = await documentFor(files, delta, async (snapshot) => {
-        const built = await e.RUNNER.get(e.RUNNER.newUniqueId()).command(snapshot, 'build', 'vite')
-        if (built.exit !== 0 || !built.html) throw Error('Preview build failed.')
-        return built.html
-      })
-      // Pin the steps through the repair so the model cannot replace a failed check.
-      if (!flow) {
-        const plan = await planBrowserFlow(e, b, html, step)
-        flow = plan?.steps ?? []
-        checks = plan?.label
+      if (!history && memory)
+        history = await memory.list().catch(async () => {
+          await step('UI regression history unavailable')
+          return []
+        })
+      const { pages, files } = await pagesFor(
+        snapshot,
+        delta,
+        source,
+        history?.map((r) => r.page),
+      )
+      if ([...plans.keys()].some((path) => !pages.some((p) => p.path === path)))
+        throw Error('Repair removed a checked page.')
+      const seen = new Set<string>(),
+        all: Finding[] = []
+      for (const [i, page] of pages.entries()) {
+        const path = page.path
+        await step(
+          'Page ' +
+            (i + 1) +
+            '/' +
+            pages.length +
+            ' · ' +
+            path +
+            ' · ' +
+            page.checked +
+            ' links verified · ' +
+            page.issues.length +
+            ' broken · ' +
+            page.skipped +
+            ' unverified',
+        )
+        const html = await documentFor(
+          files,
+          delta,
+          async (inputs) => {
+            const built = await e.RUNNER.get(e.RUNNER.newUniqueId()).command(inputs, 'build', 'vite')
+            if (built.exit !== 0 || !built.html) throw Error('Preview build failed.')
+            return built.html
+          },
+          { path, seen },
+        )
+        if (!plans.has(path)) {
+          const previous = history?.find((r) => r.page === path)
+          if (previous)
+            await step(
+              'UI regression · ' +
+                path +
+                ' · ' +
+                previous.issues.join(', ') +
+                (previous.widths.length ? ' · ' + previous.widths.join('/') + ' px' : ''),
+            )
+          plans.set(path, await planBrowserFlow(e, b, html, step, previous?.kinds, i === 0))
+        }
+        const flow = plans.get(path)?.steps ?? []
+        const results = await measureUI(e.BROWSER, html, flow)
+        const kinds = flow.flatMap((s) => (s.target ? [s.target.kind] : []))
+        const record = failure(
+          path,
+          results,
+          results.some((r) => r.issues.length) ? kinds : [],
+          !!page.issues.length,
+        )
+        if (record && memory) await memory.save(record).catch(() => step('Could not save UI regression'))
+        // Link checks are page-level, independent of viewport.
+        if (page.issues.length) results[0].links = page.issues.slice(0, 5)
+        all.push(...results.map((r) => ({ ...r, page: path })))
       }
-      return measureUI(e.BROWSER, html, flow)
+      if (Object.keys(delta).some((p) => uiPath(files, p, delta[p]) && !seen.has(p)))
+        throw Error('Unverified changed asset.')
+      return all
     },
     step,
     repair
       ? async (files, report) => {
           const paths = Object.keys(edit.updated)
+          const checks = [...plans.entries()]
+            .flatMap(([path, p]) => (p ? [path + ' · ' + p.label] : []))
+            .join(' | ')
           return generate(
             e,
             {
@@ -834,11 +936,24 @@ async function browserCheck(
   )
 }
 
-async function checkManualDraft(e: Env, b: any) {
+async function checkManualDraft(e: Env, b: any, key: string) {
+  if (b.project) {
+    const p = await project(e.DB, b.project)
+    if (p.archived || p.repo !== b.repo) throw Error('Project changed.')
+  }
   const changes = clean(b.changes)
   const files = clean({ ...clean(b.previewFiles || {}), ...changes })
   const edit = { updated: changes, summary: '' }
-  if (!(await browserCheck(e, { files, project: b.project, repo: b.repo }, edit, async () => {}, false)))
+  if (
+    !(await browserCheck(
+      e,
+      { files, project: b.project, repo: b.repo, sha: b.sha },
+      edit,
+      async () => {},
+      false,
+      key,
+    ))
+  )
     throw Error(edit.summary.trim())
 }
 
@@ -2016,7 +2131,8 @@ export default {
         return json({ tables, ddl: ddl(tables), routes })
       }
       if (u.pathname === '/api/github') {
-        if (['indexTree', 'indexFile'].includes(b.method)) throw Error('Internal operation.')
+        if (['indexTree', 'indexFile', 'browserTree'].includes(b.method))
+          throw Error('Internal operation.')
         const key = req.headers.get('x-github-token') || (await githubKey(e))
         if (b.method === 'pr' && b.agentId) {
           const p = await project(e.DB, b.project)
@@ -2031,7 +2147,7 @@ export default {
             throw Error('Reopen this Agent task before requesting a draft.')
           const url = result.pr?.url || result.previousPR
           if (url) return json({ url })
-          await checkManualDraft(e, b)
+          await checkManualDraft(e, b, key)
           const draft = (await github(b, key, 'pr')) as { url: string }
           await e.DB.prepare(
             "UPDATE jobs SET result=json_set(result,'$.pr.url',?) WHERE id=? AND scope=? AND state='done'",
@@ -2040,7 +2156,7 @@ export default {
             .run()
           return json(draft)
         }
-        if (b.method === 'pr') await checkManualDraft(e, b)
+        if (b.method === 'pr') await checkManualDraft(e, b, key)
         return json(await github(b, key, b.method))
       }
       if (u.pathname === '/api/build') {
