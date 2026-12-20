@@ -48,7 +48,7 @@ export async function orchestrate(
       ? {
           repo: b.repo,
           commit: b.sha,
-          notes: b.memory.notes?.slice(0, 2560),
+          notes: b.memory.notes,
           history: b.memory.history.slice(0, 1),
           related: b.memory.related?.slice(0, 2),
         }

@@ -4,6 +4,10 @@ import { build } from 'esbuild'
 import { readFileSync } from 'node:fs'
 import { Miniflare } from 'miniflare'
 import {
+  timeline,
+  expireJobs,
+  agentWindow,
+  curate,
   knowledge,
   updateKnowledge,
   upsert,
@@ -402,20 +406,145 @@ test('Long-term entries are scoped to the stable repository ID and protected aga
     record = await save('Store session records', { kind: 'Architecture' })
     record = await save('Launch billing', { kind: 'Milestone' })
     record = await save('Always lint', { pinned: true })
-    await assert.rejects(save('Another pin', { pinned: true }), /two entries/)
+    record = await save('Another pin', { pinned: true })
     assert.deepEqual((await knowledge(db, '2')).entries, [])
     await db.prepare(upsert).bind('1', 'sycu8/renamed', 'main', 0, 0).run()
     const b = { project: '1', repo: 'sycu8/renamed', task: 'review session', history: '' }
     await enrich(db, b)
     assert.match(b.memory.notes, /D1/)
     assert.match(b.memory.notes, /session/)
-    assert.doesNotMatch(b.memory.notes, /billing/)
+    assert.match(b.memory.notes, /billing/)
     record = await save('Prefer SQL', { id: first, pinned: true })
-    assert.equal(record.entries.length, 4)
+    assert.equal(record.entries.length, 5)
     record = await save('', { op: 'delete', id: first })
-    assert.equal((await knowledge(db, '1')).entries.length, 3)
+    assert.equal((await knowledge(db, '1')).entries.length, 4)
     const race = await Promise.allSettled([save('left'), save('right')])
     assert.equal(race.filter((x) => x.status === 'fulfilled').length, 1)
+  } finally {
+    await mf.dispose()
+  }
+})
+
+test('Clef selects safe excerpts, preserves manual knowledge and hands off the latest prompt', async () => {
+  const mf = new Miniflare({
+    modules: true,
+    script: "export default {fetch(){return new Response('ok')}}",
+    d1Databases: ['DB'],
+  })
+  try {
+    const db = await mf.getD1Database('DB')
+    for (const sql of readFileSync('schema.sql', 'utf8').trim().split('\n')) await db.prepare(sql).run()
+    await db.prepare(upsert).bind('7', 'sycu8/example', 'main', 0, 0).run()
+    const b = {
+      project: '7',
+      repo: 'sycu8/example',
+      sha: 'a'.repeat(40),
+      task: 'Support mobile screens first.',
+      mode: 'ask',
+      history: '',
+      cache: true,
+    }
+    const answer = 'Use D1 for the project records.'
+    assert.equal(await curate(db, b, answer, async () => 'skip'), false)
+    assert.equal(await curate(db, b, answer, async () => 'anything'), false)
+    assert.equal(await curate(db, b, 'sk-' + 'a'.repeat(30), async () => 'goal'), false)
+    assert.equal(
+      await curate(db, b, answer, async (state) => {
+        assert.equal(JSON.parse(state).candidates.decision, answer)
+        return 'decision'
+      }),
+      true,
+    )
+    assert.equal(await curate(db, b, answer, async () => 'decision'), false)
+    await remember(db, b, answer, '[cache] model', 'ex1')
+    const next = { ...b, task: 'Continue' }
+    await enrich(db, next)
+    assert.ok(next.memory.notes.includes(answer))
+    assert.equal(next.memory.history[0][1], b.task)
+    assert.equal((await knowledge(db, '7')).entries[0].auto, true)
+    const job = { scope: 'project:7', mode: 'edit', parentId: 'ex1' }
+    const race = await Promise.allSettled(['a', 'b'].map((id) => enqueue(db, id, job)))
+    assert.equal(race.filter((r) => r.status === 'fulfilled').length, 1)
+    await db.prepare("UPDATE jobs SET state='done',result=request,request=NULL").run()
+    await assert.rejects(enqueue(db, 'third', job), /Continuation already/)
+  } finally {
+    await mf.dispose()
+  }
+})
+
+test('D1 timeline keeps the baseline, rejects stale restores, isolates projects and prunes revisions', async () => {
+  const mf = new Miniflare({
+    modules: true,
+    script: "export default {fetch(){return new Response('ok')}}",
+    d1Databases: ['DB'],
+  })
+  try {
+    const db = await mf.getD1Database('DB')
+    for (const sql of readFileSync('schema.sql', 'utf8').trim().split('\n')) await db.prepare(sql).run()
+    for (const id of ['1', '11'])
+      await db
+        .prepare(upsert)
+        .bind(id, 'sycu8/example' + id, 'main', 0, 0)
+        .run()
+    const input = {
+      project: '1',
+      op: 'save',
+      kind: 'Decision',
+      text: 'Confirmed project purpose',
+      version: '',
+    }
+    const first = await updateKnowledge(db, input, true)
+    const second = await updateKnowledge(db, {
+      ...input,
+      op: 'delete',
+      id: first.entries[0].id,
+      version: first.version,
+    })
+    const rows = await timeline(db, input)
+    assert.deepEqual(
+      rows.map((x) => x.action),
+      ['Removed', 'Clef 2 saved', 'Starting point'],
+    )
+    assert.deepEqual((await timeline(db, { project: '1', target: 'initial' })).entries, [])
+    assert.deepEqual(
+      (await timeline(db, { project: '1', target: first.version })).entries,
+      first.entries,
+    )
+    assert.deepEqual(await timeline(db, { project: '11' }), [])
+    await assert.rejects(timeline(db, { project: '11', target: first.version }), /unavailable/)
+    const restore = { project: '1', op: 'restore', target: first.version, version: second.version }
+    const third = await updateKnowledge(db, restore)
+    assert.notEqual(third.version, first.version)
+    assert.deepEqual(third.entries, first.entries)
+    await assert.rejects(updateKnowledge(db, restore), /changed/)
+    assert.equal((await timeline(db, input)).length, 4)
+    let current = third
+    for (let n = 0; n < 29; n++)
+      current = await updateKnowledge(db, {
+        ...input,
+        version: current.version,
+        id: first.entries[0].id,
+        text: 'Manual ' + n,
+      })
+    const capped = await timeline(db, input)
+    assert.equal(capped.length, 30)
+    assert.equal(capped[0].version, current.version)
+    await assert.rejects(timeline(db, { project: '1', target: first.version }), /unavailable/)
+    // Preserve completed edits only. Outstanding requests still expire after a day.
+    const now = Date.now()
+    for (const [id, age, state, edit] of [
+      ['valid', agentWindow - 1, 'done', true],
+      ['old', agentWindow + 1, 'done', true],
+      ['ask', 2 * 86400000, 'done', false],
+      ['busy', 2 * 86400000, 'running', true],
+    ]) {
+      await db
+        .prepare("INSERT INTO jobs(id,created,scope,state,result) VALUES(?,?,'project:1',?,?)")
+        .bind(id, now - age, state, JSON.stringify({ agentEdit: edit }))
+        .run()
+    }
+    await expireJobs(db, now).run()
+    assert.deepEqual((await db.prepare('SELECT id FROM jobs').all()).results, [{ id: 'valid' }])
   } finally {
     await mf.dispose()
   }

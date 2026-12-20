@@ -340,7 +340,7 @@ function sidebar() {
           (previousAgent(state) ? 'Continue' : 'Resume edit') +
           '</button>'
         : '') +
-        '<button data-act="pr">' +
+        '<button data-act="agents">Agent tasks</button><button data-act="pr">' +
         (state.pr ? 'View PR' : changed ? 'Draft PR · ' + changed : 'PR settings') +
         '</button>',
     )
@@ -603,6 +603,115 @@ async function openFile(p) {
   sidebar()
   show('code')
 }
+const agentScope = (s) => ({ project: s.project, repo: s.repo, sha: s.sha })
+async function syncAgentSettings(s) {
+  if (!s.project || !s.sha || s.archived || publicDemo) return
+  const previous = [s.test, s.autoPR]
+  const { settings } = await api('agents', agentScope(s))
+  if (state === s && previous[0] === s.test && previous[1] === s.autoPR) {
+    Object.assign(s, settings || { autoPR: true })
+    save()
+  }
+}
+async function storeAgentSettings(active, test, autoPR) {
+  if (active.project && active.sha && !active.archived)
+    await api('agents', { ...agentScope(active), settings: { test, autoPR } })
+  if (active !== state) throw Error('Project changed.')
+  Object.assign(active, { test, autoPR })
+  save()
+}
+async function agentTasks() {
+  const active = state
+  if (busy || reading || !active.sha) return toast('Open a repository revision first.')
+  dialog(
+    'Agent tasks',
+    '<p>Same commit · last 30 days. Open a result without running the model again.</p><div id="remoteTasks">Loading…</div><p id="err" role="status"></p>',
+  )
+  const list = $('#remoteTasks')
+  let offset = 0,
+    timer,
+    sequence = 0
+  async function refresh() {
+    if (!popup.open || !list.isConnected || active !== state || reading) return
+    try {
+      clearTimeout(timer)
+      const seq = ++sequence
+      const { tasks, settings, more } = await api('agents', { ...agentScope(active), offset })
+      if (seq !== sequence) return
+      if (!popup.open || !list.isConnected || active !== state || reading) return
+      if (settings) Object.assign(active, settings)
+      list.textContent = tasks.length ? '' : 'No recent Agent edits for this commit.'
+      for (const t of tasks) {
+        const btn = document.createElement('button')
+        btn.style.cssText =
+          'display:block;width:100%;text-align:left;white-space:normal;margin:8px 0;overflow-wrap:anywhere'
+        btn.textContent = [
+          t.state === 'done' ? 'Open' : t.stage || t.state,
+          new Date(t.created).toLocaleTimeString(),
+          t.goal,
+          t.pr ? 'Draft PR' : t.test === 0 ? 'Passed' : t.test != null ? 'Test failed' : '',
+        ]
+          .filter(Boolean)
+          .join(' · ')
+        btn.disabled = t.state !== 'done'
+        btn.onclick = async () => {
+          if (busy || reading || state !== active) return
+          reading = true
+          try {
+            const restored = await restoreAgent(
+              { id: t.id, project: active.project, sha: active.sha, legacy: true },
+              true,
+            )
+            if (!restored || state !== active) return
+            active.recentEdit = restored
+            active.threads.push([
+              { text: restored.goal, user: true, agent: restored },
+              {
+                text: restored.summary,
+                meta: [
+                  restored.model,
+                  restored.check,
+                  restored.publishError,
+                  active.pr ? 'Draft linked. Further edits stay in the workspace.' : '',
+                ]
+                  .filter(Boolean)
+                  .join(' · '),
+              },
+            ])
+            active.current = active.threads.length - 1
+            manualModel = false
+            override = false
+            popup.close()
+            save()
+            chat()
+            desk('diff')
+            show('chat')
+          } catch (e) {
+            if ($('#err')) $('#err').textContent = e.message
+          } finally {
+            reading = false
+          }
+        }
+        list.append(btn)
+      }
+      for (const delta of [-20, 20]) {
+        if (delta < 0 ? !offset : !more) continue
+        const page = document.createElement('button')
+        page.textContent = delta < 0 ? 'Newer tasks' : 'Older tasks'
+        page.onclick = () => {
+          offset += delta
+          list.replaceChildren()
+          refresh()
+        }
+        list.append(page)
+      }
+      if (tasks.some((t) => t.state !== 'done')) timer = setTimeout(refresh, 3000)
+    } catch (e) {
+      if (list.isConnected) list.textContent = e.message
+    }
+  }
+  await refresh()
+}
 function offerPR(runAgent = false) {
   const active = state
   const files = Object.keys(diff())
@@ -622,7 +731,11 @@ function offerPR(runAgent = false) {
           '</pre></details>'
         : '') +
       '<label>Test command<input id="draftTest" maxlength="500" placeholder="Command for the open workspace files"></label>' +
-      '<p>Tests run in an isolated shell with the open files. Draft PRs require passing tests. Merge and deployment stay manual.</p>' +
+      '<p>Tests run in an isolated shell with the open files. Draft PRs require passing tests. Merge and deployment stay manual. Settings sync across devices. ' +
+      (info.github && !token && !projectToken
+        ? 'You can close this tab after the job starts.'
+        : 'Keep this tab open for PR creation with a browser token.') +
+      '</p>' +
       '<label><input type="checkbox" id="draftAuto"> Automatically draft after successful Agent edits in this project</label>' +
       '<div class="row">' +
       (runAgent ? '<button id="localEdit">Edit only</button>' : '') +
@@ -635,16 +748,23 @@ function offerPR(runAgent = false) {
     submit = $('#draftSubmit'),
     err = $('#draftError')
   cmd.value = state.test || ''
-  auto.checked = !!state.autoPR
-  function applySettings() {
-    state.test = cmd.value.trim()
-    state.autoPR = auto.checked && !!state.test
-    save()
+  auto.checked = state.autoPR !== false
+  async function applySettings() {
+    submit.disabled = true
+    try {
+      await storeAgentSettings(active, cmd.value.trim(), auto.checked)
+      return true
+    } catch (e) {
+      err.textContent = e.message
+      return false
+    } finally {
+      submit.disabled = false
+    }
   }
   if (runAgent)
-    $('#localEdit').onclick = () => {
+    $('#localEdit').onclick = async () => {
       if (active !== state) return
-      applySettings()
+      if (submit.disabled || !(await applySettings())) return
       popup.close()
       send('local')
     }
@@ -655,7 +775,7 @@ function offerPR(runAgent = false) {
       cmd.focus()
       return
     }
-    applySettings()
+    if (!(await applySettings())) return
     if (runAgent) {
       popup.close()
       return send('draft')
@@ -674,38 +794,67 @@ function offerPR(runAgent = false) {
     }
   }
 }
-async function restoreAgent(last) {
+async function restoreAgent(last, opening = false) {
   const active = state,
     conversation = thread()
   const id = last.id || localStorage.getItem(lastKey())
   if (!id) throw Error('Open the original Agent task before continuing.')
   const r = await api('resume', { project: state.project, repo: state.repo, sha: state.sha, id })
-  if (active !== state || thread() !== conversation || r.pr)
+  if (active !== state || thread() !== conversation || (state.pr && state.pr !== r.pr))
     throw Error('Project changed or a draft already exists. Review it first.')
   if (last.goal && last.goal !== r.goal && last.goal !== r.task)
     throw Error('The last job belongs to another task. Open the original Agent task.')
   const paths = Object.keys(r.updated)
+  if (opening && Object.keys(diff()).some((p) => state.files[p] !== r.updated[p]))
+    throw Error('Save your local changes or use a clean tab before opening another task.')
   const missing = paths.filter((p) => state.files[p] !== r.updated[p])
   if (missing.length) {
     if (missing.some((p) => !state.paths.includes(p) || Object.hasOwn(diff(), p)))
       throw Error('Local changes conflict with the saved patch. Review the diff first.')
-    if (!confirm('Restore ' + missing.length + ' changed files from this Agent run and continue?'))
-      return
-    const bases = await Promise.all(
-      missing.map(async (path) => [
-        path,
-        state.baseFiles[path] ??
-          (await api('github', { method: 'file', repo: active.repo, sha: active.sha, path })).text,
-      ]),
-    )
-    if (state !== active || thread() !== conversation || missing.some((p) => Object.hasOwn(diff(), p)))
-      throw Error('Workspace changed. Try again.')
-    clean({ ...state.files, ...r.updated })
-    Object.assign(state.baseFiles, Object.fromEntries(bases))
-    for (const path of missing) state.files[path] = r.updated[path]
-    save()
+    if (!confirm('Restore ' + missing.length + ' changed files from this Agent run?')) return
   }
-  return { ...last, goal: r.goal, summary: r.summary, paths, legacy: false }
+  // Stage reads first so a failed GitHub request never partially replaces the workspace.
+  const unloaded = opening
+    ? (r.paths || []).filter((p) => state.paths.includes(p) && !Object.hasOwn(state.files, p))
+    : []
+  const reads = [...new Set([...missing, ...unloaded])].filter(
+    (p) => !Object.hasOwn(active.baseFiles, p),
+  )
+  const bases = {}
+  for (let i = 0; i < reads.length; i += 5) {
+    const batch = await Promise.all(
+      reads
+        .slice(i, i + 5)
+        .map(async (path) => [
+          path,
+          (await api('github', { method: 'file', repo: active.repo, sha: active.sha, path })).text,
+        ]),
+    )
+    if (state !== active || thread() !== conversation) throw Error('Workspace changed. Try again.')
+    Object.assign(bases, Object.fromEntries(batch))
+  }
+  if (
+    missing.some((p) => Object.hasOwn(diff(), p)) ||
+    unloaded.some((p) => Object.hasOwn(state.files, p))
+  )
+    throw Error('Workspace changed. Try again.')
+  clean({ ...state.files, ...bases, ...r.updated })
+  Object.assign(state.baseFiles, bases)
+  Object.assign(state.files, bases, r.updated)
+  if (opening && Object.hasOwn(state.files, r.focus)) state.focus = r.focus
+  save()
+  if (r.pr) state.pr = r.pr
+  return {
+    ...last,
+    goal: r.goal,
+    summary: r.summary,
+    paths,
+    legacy: false,
+    model: r.model,
+    parentId: r.parentId,
+    check: r.test == null ? 'No tests ran.' : 'Previous test exit ' + r.test,
+    publishError: r.publishError,
+  }
 }
 async function createPR(confirmed = false) {
   if (state.pr) {
@@ -739,6 +888,8 @@ async function createPR(confirmed = false) {
     throw Error('Tests failed or files changed. PR skipped.')
   const r = await api('github', {
     method: 'pr',
+    project: state.project,
+    agentId: resumable(state)?.parentId,
     repo: state.repo,
     sha: state.sha,
     base: state.base,
@@ -802,12 +953,13 @@ async function poll() {
         applying = true
         const d = r.result
         const last = thread().findLast((m) => m.user)
-        const paths = Object.keys(d.updated)
+        const paths = Object.keys({ ...d.carried, ...d.updated })
         if (last && state.project && state.job.goal)
           state.recentEdit = last.agent = {
             sha: state.sha,
             project: state.project,
             goal: state.job.goal,
+            parentId: d.repo ? id : undefined,
             summary: d.summary,
             paths,
             check: d.test
@@ -998,7 +1150,8 @@ async function send(choice, selected) {
   }
   let task = $('#task').value.trim()
   if (!task) return $('#task').focus()
-  const route = routeDraft()
+  const route = selected ? 'edit' : routeDraft()
+  if (selected) mode = 'edit'
   const started = performance.now()
   const pending = tray?.list() || []
   let attachments
@@ -1034,7 +1187,7 @@ async function send(choice, selected) {
   if (route === 'media' || route === 'ocr') return media()
   if (route === 'plan')
     task = 'Provide a read-only implementation plan with steps, risks and validation.\n' + task
-  let prior = route === 'edit' && continuing(task) ? selected || resumable(state) : undefined
+  let prior = selected || (route === 'edit' && continuing(task) ? resumable(state) : undefined)
   if (
     prior &&
     !selected &&
@@ -1057,7 +1210,9 @@ async function send(choice, selected) {
   }
   const shown = task
   if (prior) {
-    task = continuationTask(prior)
+    task = continuing(task)
+      ? continuationTask(prior)
+      : ('Next instruction: ' + task + '\n' + continuationTask(prior)).slice(0, 4800)
     if (!manualModel && prior.model && info.models.includes(prior.model)) $('#model').value = prior.model
   }
   const inferredEdit = route === 'edit' && !override && !prior
@@ -1070,7 +1225,7 @@ async function send(choice, selected) {
     !state.pr &&
     !!state.project &&
     !!state.test?.trim() &&
-    (choice === 'draft' || (choice !== 'local' && state.autoPR))
+    (choice === 'draft' || (choice !== 'local' && state.autoPR !== false))
   override = false
   if (publicDemo) {
     let text = 'This browser demo understands **orange**, **mobile** and **reset**.'
@@ -1133,6 +1288,7 @@ async function send(choice, selected) {
     if (state.project && mode === 'edit' && (state.archived || !Object.keys(state.files).length))
       throw Error('Open files in a non-archived repo first.')
     const before = JSON.stringify(state.files)
+    const dirtyPaths = mode === 'edit' && state.project ? Object.keys(diff()) : []
     const publish =
       draft &&
       state.repo &&
@@ -1140,11 +1296,17 @@ async function send(choice, selected) {
       !token &&
       !projectToken &&
       mode === 'edit' &&
-      Object.keys(diff()).length === 0
+      (!dirtyPaths.length ||
+        choice === 'draft' ||
+        (prior?.parentId &&
+          dirtyPaths.every((p) => prior.paths.includes(p)) &&
+          confirm('Include current workspace changes in the tested draft PR?')))
         ? { repo: state.repo, base: state.base, sha: state.sha }
         : null
     const payload = {
       publish,
+      dirtyPaths,
+      parentId: prior?.parentId,
       resumeGoal: prior?.goal,
       repair: !!state.repair,
       cache: !!state.cache,
@@ -1176,7 +1338,7 @@ async function send(choice, selected) {
       before,
       goal: prior?.goal || task,
       model: payload.model,
-      draft,
+      draft: draft && (!!publish || choice === 'draft' || !dirtyPaths.length),
       backgroundPR: !!publish,
     }
     localStorage.setItem(lastKey(), id)
@@ -1203,7 +1365,7 @@ function connect() {
       '"></label><label>Test command before PR creation<input id="checkcmd" placeholder="Example: test -s index.html" value="' +
       escape(state.repo ? state.test : '') +
       '"></label><label><input id="autoPR" type="checkbox" ' +
-      ((state.autoPR ?? false) ? 'checked' : '') +
+      ((state.autoPR ?? true) ? 'checked' : '') +
       '> Create a draft PR after tests pass</label><p>The token stays in this tab. Keep it open until the PR is created. Download your changes before switching projects.</p><div class="row"><button data-act="sample">Open sample</button><span class="spacer"></span><button data-act="load" class="primary">Open GitHub</button></div><p id="err"></p>',
   )
 }
@@ -1961,12 +2123,13 @@ async function openProject(p, refresh = false) {
           current: threads.length,
           focus: '',
           test: refresh ? state.test : '',
-          autoPR: false,
+          autoPR: true,
           ...data,
         }
       }
     } else $('#task').value = projectTabs.get(p.id)?.draft || ''
     state.archived = project.archived
+    syncAgentSettings(state).catch(() => {})
     mode = restore ? previous.mode : 'ask'
     override = restore && previous.override
     manualModel = restore && previous.manualModel
@@ -2263,16 +2426,17 @@ const actions = {
   close: () => popup.close(),
   connect,
   send,
+  agents: agentTasks,
   pr: () => createPR(),
   continueAgent: () => {
     if (busy || reading) return
-    if ($('#task').value.trim() || tray?.list().length) return toast('Send or clear your draft first.')
+    if (tray?.list().length) return toast('Remove attachments before continuing.')
     const selected = resumable(state)
     if (!selected) return toast('Select an Agent task first.')
     if (!previousAgent(state) && !confirm('Resume this project edit? ' + selected.goal.slice(0, 180)))
       return
     override = false
-    $('#task').value = 'Continue'
+    if (!$('#task').value.trim()) $('#task').value = 'Continue'
     return send(undefined, selected)
   },
   mode: () => {
@@ -2377,9 +2541,9 @@ const actions = {
     else if (state.repo !== repo) token = ''
     const test = $('#checkcmd').value,
       autoPR = $('#autoPR').checked
-    if (autoPR && !test) throw Error('Enter a test command or disable automatic PRs.')
+
     if (state.repo === repo && !state.pr && state.sha) {
-      Object.assign(state, { test, autoPR })
+      await storeAgentSettings(state, test, autoPR)
       save()
       popup.close()
       return toast('Settings updated.')
@@ -2387,6 +2551,8 @@ const actions = {
     const row = (await api('projects')).find((p) => p.repo.toLowerCase() === repo.toLowerCase())
     if (!row) throw Error('Sync GitHub in Projects first.')
     const data = await api('github', { method: 'tree', repo, projectId: row.id })
+    if (test || !autoPR)
+      await api('agents', { project: row.id, repo: row.repo, sha: data.sha, settings: { test, autoPR } })
     logs = ''
     log('')
     release = null
@@ -2406,6 +2572,7 @@ const actions = {
       test,
       autoPR,
     }
+    if (!test && autoPR) await syncAgentSettings(state)
     save()
     popup.close()
     show('chat')
@@ -2612,6 +2779,7 @@ status()
     if (info.local) return
     if (state.project) {
       const current = state
+      syncAgentSettings(current).catch(() => {})
       api('projects')
         .then((rows) => {
           const project = rows.find((p) => p.id === current.project)

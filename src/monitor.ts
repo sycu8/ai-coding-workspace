@@ -1,3 +1,4 @@
+import { agentWindow } from './projects.ts'
 export function month(now = Date.now()) {
   const vn = new Date(now + 7 * 3600000)
   return Date.UTC(vn.getUTCFullYear(), vn.getUTCMonth(), 1) - 7 * 3600000
@@ -35,11 +36,31 @@ export async function enqueue(db: D1Database, id: string, b: any) {
     .prepare(
       `INSERT INTO jobs(id,created,state,scope,request,model)
     SELECT ?,?,'queued',?,?,? WHERE
-    (SELECT COUNT(*) FROM jobs WHERE state IN ('queued','running','stopping') AND created>?) < 24`,
+    (SELECT COUNT(*) FROM jobs WHERE state IN ('queued','running','stopping') AND created>?) < 24
+    AND (? IS NULL OR NOT EXISTS (
+      SELECT 1 FROM jobs WHERE scope=? AND state IN ('queued','running','stopping','done')
+      AND created>? AND COALESCE(json_extract(request,'$.parentId'),json_extract(result,'$.parentId'))=?
+    ))`,
     )
-    .bind(id, now, scope, JSON.stringify(b), b.model ?? null, now - 86400000)
+    .bind(
+      id,
+      now,
+      scope,
+      JSON.stringify(b),
+      b.model ?? null,
+      now - 86400000,
+      b.parentId ?? null,
+      scope,
+      now - agentWindow,
+      b.parentId ?? null,
+    )
     .run()
-  if (!r.meta.changes) throw Error('Queue full. Wait for an agent to finish.')
+  if (!r.meta.changes)
+    throw Error(
+      b.parentId
+        ? 'Continuation already started or queue full. Check Agent tasks.'
+        : 'Queue full. Wait for an agent to finish.',
+    )
 }
 
 // A coordinator occupies one slot while routing and summarizing. During

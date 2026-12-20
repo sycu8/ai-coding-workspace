@@ -1,18 +1,18 @@
 export function memoryEditor(root, api, project, record, events, sha, latest) {
   root.innerHTML = `<div class="memHead"><b>Long-term memory</b><small id="memCount"></small></div>
- <p>Pin two rules to include every time. Up to three pinned or relevant entries accompany each request in this project.</p>
+ <p>Always on · Every project chat and Agent prompt includes all saved entries. Clef 2 selects durable excerpts after completion. Review or delete them here.</p>
  <div id="memList"></div>
  <details id="memForm"><summary>Add a memory</summary>
  <select aria-label="Memory type" id="memKind"><option>Decision</option><option>Architecture</option><option>Milestone</option></select>
  <textarea id="memText" maxlength="600" rows="4" placeholder="What should future tasks remember?"></textarea>
- <label><input type="checkbox" id="memPin"> Always include</label>
+
  <div class="row"><button id="memSave" class="primary">Save entry</button><button id="memCancel">Cancel</button></div></details>
  <p role="status" id="memStatus"></p>
+ <details id="memTimeline"><summary>Memory timeline</summary><p>Preview or restore the last 30 versions. Removed entries remain in older versions.</p><div id="memVersions"></div></details>
  <details id="memHistory"><summary>Project history</summary><input type="search" maxlength="100" placeholder="Search all tasks and answers" aria-label="Search project history" id="memQuery"><div id="memEvents"></div></details>`
   const $ = (id) => root.querySelector('#' + id)
   const form = $('memForm'),
     text = $('memText'),
-    pin = $('memPin'),
     kind = $('memKind'),
     list = $('memList'),
     status = $('memStatus')
@@ -28,7 +28,7 @@ export function memoryEditor(root, api, project, record, events, sha, latest) {
     editing = entry?.id
     text.value = entry?.text || ''
     kind.value = entry?.kind || 'Decision'
-    pin.checked = !!entry?.pinned
+
     form.open = !!entry
     form.querySelector('summary').textContent = editing ? 'Edit memory' : 'Add a memory'
     if (entry) text.focus()
@@ -40,7 +40,13 @@ export function memoryEditor(root, api, project, record, events, sha, latest) {
       record = await api('knowledge', { project, sha, version: record.version, ...data })
       edit(null)
       draw()
-      status.textContent = data.op === 'delete' ? 'Entry removed.' : 'Entry saved.'
+      status.textContent =
+        data.op === 'delete'
+          ? 'Entry removed.'
+          : data.op === 'restore'
+            ? 'Memory restored as a new version.'
+            : 'Entry saved.'
+      if ($('memTimeline').open) await loadTimeline()
     } catch (e) {
       status.textContent = e.message
     } finally {
@@ -52,18 +58,82 @@ export function memoryEditor(root, api, project, record, events, sha, latest) {
     $('memCount').textContent = record.entries.length + ' / 40'
     for (const item of record.entries) {
       const row = el(list, 'details', '')
-      el(row, 'summary', (item.pinned ? 'Pinned · ' : '') + item.kind + ' · ' + item.text.slice(0, 65))
+      el(
+        row,
+        'summary',
+        (item.auto ? 'Clef 2 · ' : 'Saved · ') + item.kind + ' · ' + item.text.slice(0, 65),
+      )
       el(row, 'p', item.text)
       el(row, 'small', new Date(item.created).toLocaleString() + ' · ' + item.sha.slice(0, 8))
       el(row, 'button', 'Edit').onclick = () => edit(item)
       el(row, 'button', 'Delete').onclick = () => {
-        if (confirm('Delete this memory?')) change({ op: 'delete', id: item.id })
+        if (confirm('Remove this entry from active memory? Older versions still contain it.'))
+          change({ op: 'delete', id: item.id })
       }
     }
   }
   $('memSave').onclick = () =>
-    change({ op: 'save', id: editing, text: text.value, pinned: pin.checked, kind: kind.value })
+    change({ op: 'save', id: editing, text: text.value, pinned: true, kind: kind.value })
   $('memCancel').onclick = () => edit(null)
+  const revisions = $('memVersions')
+  let request = 0
+  async function loadTimeline() {
+    const token = ++request
+    revisions.textContent = 'Loading…'
+    try {
+      const rows = await api('memory-timeline', { project })
+      if (token !== request || !root.isConnected) return
+      revisions.textContent = rows.length ? '' : 'History starts with the next saved change.'
+      for (const row of rows) {
+        const item = el(revisions, 'details', '')
+        const current = row.version === record.version
+        el(
+          item,
+          'summary',
+          (current ? 'Current · ' : '') +
+            row.action +
+            ' · ' +
+            (row.created ? new Date(row.created).toLocaleString() : row.count + ' entries'),
+        )
+        if (row.label) el(item, 'small', row.label)
+        item.ontoggle = async () => {
+          if (!item.open || item.dataset.loaded) return
+          item.dataset.loaded = '1'
+          const preview = el(item, 'div', 'Loading preview…')
+          try {
+            const version = await api('memory-timeline', { project, target: row.version })
+            if (token !== request || !item.isConnected) return
+            preview.textContent = version.entries.length ? '' : 'Empty memory'
+            for (const entry of version.entries) {
+              el(preview, 'p', (entry.auto ? 'Clef 2 · ' : '') + entry.kind + ' · ' + entry.text)
+            }
+            if (!current) {
+              const restore = el(item, 'button', 'Restore version')
+              restore.onclick = () => {
+                if (
+                  confirm(
+                    'Restore ' +
+                      row.count +
+                      ' saved entries? This replaces the active memory and creates a new version. Code and project instructions stay unchanged.',
+                  )
+                )
+                  change({ op: 'restore', target: row.version })
+              }
+            }
+          } catch (e) {
+            preview.textContent = e.message
+            delete item.dataset.loaded
+          }
+        }
+      }
+    } catch (e) {
+      if (token === request) revisions.textContent = e.message
+    }
+  }
+  $('memTimeline').ontoggle = () => {
+    if ($('memTimeline').open) loadTimeline()
+  }
+
   function history(rows) {
     const area = $('memEvents')
     area.replaceChildren()

@@ -1616,7 +1616,17 @@ pre {
   border: 1px solid var(--line);
   border-radius: 7px;
 }
-#memList p {
+#memVersions details {
+  border-left: 2px solid var(--line);
+  padding: 5px 0 5px 12px;
+}
+#memVersions details[open] {border-left-color: #b4420a}
+#memVersions details div {
+  max-height: 34dvh;
+  overflow:auto;
+}
+#memVersions button {background:var(--light);margin-top:8px}
+#memVersions p, #memList p {
   white-space: pre-wrap;
 }
 #memEvents pre {

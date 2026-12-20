@@ -1,3 +1,10 @@
+# Orange Code v1.10.0
+
+- Restore completed project edits for 30 days and preview or restore the last 30 long-term memory versions per project.
+- Open Agent tasks from another signed-in device, recover the matching revision and continue with an optional follow-up. Concurrent continuations share a server-side guard.
+- Enable draft PRs by default and sync per-project test settings. Require passing checks and leave merge and deployment to the owner.
+- Include all saved project memories and the latest relevant exchange. Clef 2 can retain selected excerpts after completion. Review, edit or remove these from Memory.
+
 # Orange Code v1.9.1
 
 - Choose Edit only or Run & draft PR from a new project. Review changes and request a tested draft from chat.
