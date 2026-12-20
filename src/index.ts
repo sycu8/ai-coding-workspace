@@ -1,5 +1,6 @@
+import { composeScenario, scenarioInput } from './scenarios'
 import { agentPrefs, parseFlow, type FlowStep } from './flow'
-import { documentFor, measureUI, previewGate } from './preview'
+import { discoverControls, documentFor, measureUI, previewGate } from './preview'
 import { parallelEdit } from './parallel'
 import { refreshApproved } from './approved'
 import { gateInput } from './auto'
@@ -754,6 +755,32 @@ async function generate(
     contextChars: JSON.stringify(chunks).length,
   }
 }
+async function planBrowserFlow(e: Env, b: any, html: string, step: (s: string) => Promise<void>) {
+  if (!b.project) return
+  const saved = parseFlow((await agentPrefs(e.DB, b.project, b.repo))?.flow ?? '')
+  if (saved.length)
+    return { steps: saved, label: saved.map(({ action, id }) => action + ' #' + id).join(', ') }
+  // Leave optional planning out of savings mode. Baseline browser checks still run.
+  if (await checkBudget(e.DB, b.project).catch(() => true)) {
+    await step('Browser flow · basic checks in savings mode')
+    return
+  }
+  await step('Detecting browser controls')
+  const targets = await discoverControls(e.BROWSER!, html)
+  if (!targets.length) return
+  const task = typeof b.task === 'string' ? b.task : ''
+  const start = Date.now()
+  const result = await (e.AI as any)
+    .run(models.clef, scenarioInput(targets, task), {
+      gateway: { id: e.GATEWAY, skipCache: true, collectLog: false },
+    })
+    .catch(() => null)
+  if (result) await metric(e, 'clef', 'route', 'Browser flow', result.usage, start, null, b.project)
+  const scenario = composeScenario(targets, result?.answers, task)
+  await step(scenario ? 'Clef 2 · ' + scenario.label : 'Browser flow · using basic checks')
+  return scenario
+}
+
 async function browserCheck(
   e: Env,
   b: any,
@@ -762,6 +789,7 @@ async function browserCheck(
   repair = true,
 ) {
   let flow: FlowStep[] | undefined
+  let checks: string | undefined
   return previewGate(
     b,
     edit,
@@ -772,15 +800,18 @@ async function browserCheck(
         if (built.exit !== 0 || !built.html) throw Error('Preview build failed.')
         return built.html
       })
-      // Pin the same owner-defined assertions across the initial check and any repair.
-      flow ??= parseFlow(b.project ? ((await agentPrefs(e.DB, b.project, b.repo))?.flow ?? '') : '')
+      // Pin the steps through the repair so the model cannot replace a failed check.
+      if (!flow) {
+        const plan = await planBrowserFlow(e, b, html, step)
+        flow = plan?.steps ?? []
+        checks = plan?.label
+      }
       return measureUI(e.BROWSER, html, flow)
     },
     step,
     repair
       ? async (files, report) => {
           const paths = Object.keys(edit.updated)
-          const checks = flow?.map(({ action, id }) => action + ' #' + id).join(', ')
           return generate(
             e,
             {

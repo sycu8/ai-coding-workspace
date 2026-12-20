@@ -1,6 +1,7 @@
 import { secretPattern } from './projects.ts'
 
-export type FlowStep = { action: string; id: string }
+export type Target = { kind: number; index: number }
+export type FlowStep = { action: string; id: string; target?: Target }
 export const maxSteps = 8
 
 // Only simple IDs and built-in actions. Never evaluate a selector, script or value from project settings.

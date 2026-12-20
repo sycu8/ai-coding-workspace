@@ -139,7 +139,7 @@ with sync_playwright() as pw:
   third.fill('#task','yes')
   assert third.get_attribute('#composer','data-route')=='ask'
   third.click('#send')
-  third.wait_for_selector('#thread details summary')
+  third.wait_for_selector('#thread details summary:has-text("2 source files sent")')
   assert 'Read-only' in third.inner_text('#thread') and not asks[-1]['cache']
   assert asks[-1]['model']=='auto' and goal in asks[-1]['history'] and len(runs)==6 and len(prs)==1
   assert set(asks[-1]['files'])=={'src/Badge.tsx','src/Forecast.tsx'}
