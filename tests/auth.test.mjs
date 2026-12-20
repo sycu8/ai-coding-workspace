@@ -693,6 +693,7 @@ test('Worker Access JWT, origin and isolation', async () => {
       mode: 'edit',
       model: 'gemma',
       task: 'Device transfer fixture',
+      checkpointId: crypto.randomUUID(),
       files: { 'app.tsx': 'initial', 'lib.ts': 'prior edit' },
       dirtyPaths: ['lib.ts'],
       focus: 'app.tsx',
@@ -700,7 +701,19 @@ test('Worker Access JWT, origin and isolation', async () => {
       test: '',
     }
     const started = await (await post('run', input)).json()
-    assert.ok(started.id)
+    assert.equal(started.id, input.checkpointId)
+    assert.equal((await post('run', input)).status, 400)
+    assert.equal((await post('run', { ...input, checkpointId: 'bad' })).status, 400)
+    assert.equal((await post('agents', { ...input, checkpointId: 'bad' })).status, 400)
+    assert.equal(
+      (await post('run', { ...input, mode: 'ask', checkpointId: crypto.randomUUID() })).status,
+      400,
+    )
+    assert.deepEqual((await (await post('agents', { ...input, sha: 'b'.repeat(40) })).json()).tasks, [])
+    assert.deepEqual(
+      (await (await post('agents', { ...input, checkpointId: crypto.randomUUID() })).json()).tasks,
+      [],
+    )
     let task
     for (let n = 0; n < 80; n++) {
       task = (await (await post('agents', input)).json()).tasks.find((t) => t.id === started.id)

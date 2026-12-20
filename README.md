@@ -167,6 +167,14 @@ Plan is read-only. On a new GitHub project, choose **Edit only** or supply a san
 
 Use **Continue**, or send “Continue” or “Tiếp tục” after an edit. The Agent runs another job with the original request, current files, previous summary and test status. **Resume edit** asks before resuming a different conversation in this project. Recent completed jobs can restore their changed files for up to 30 days on the same commit. Local conflicts block restoration. Review the diff before requesting a draft. Existing drafts are linked for review and are not automatically updated or merged.
 
+### Recover after a disconnection
+
+Project edits get a random checkpoint ID before submission. If the connection drops, Orange Code checks for that ID on the same project and commit. It retries status reads with a delay of up to 30 seconds and checks again when the browser comes online. If submission remains unconfirmed, check **Agent tasks** before sending another request.
+
+After closing a tab, reopen the project on the same commit. Choose **Follow task** to watch the running job or **Recover edit** to inspect the completed change. **Stop following** leaves the server job running. Confirm before restoring changed files. Save conflicting edits first. Recovery never resubmits the prompt or creates a new draft. A draft already requested on the server may still finish.
+
+The browser keeps only the latest checkpoint ID per project in local storage. Signing out clears those IDs. The server retains eligible completed edits for 30 days. Live chat streams and interrupted server inferences cannot be recovered this way.
+
 ### Continue on another device
 
 After a job starts, the Cloudflare Durable Object runs it independently of the browser. Open the same repository and commit under the same authenticated workspace and select **Agent tasks**. The list refreshes while work is queued or running. Open a completed run to restore its changes, original goal, model and test status. Add an instruction and tap **Continue**, or tap it with an empty composer. Opening the result alone makes no inference call. Browse eligible single-Agent edits in pages of 20 for up to 30 days from submission. The queue and performance views cover the last 24 hours. The server accepts one active or successful continuation per parent. Reopen the latest result if another device has already continued it.

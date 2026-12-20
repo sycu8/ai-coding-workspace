@@ -914,6 +914,7 @@ async function team(e: Env, b: any, checkpoint: (s: string) => Promise<void>) {
   return edit
 }
 
+const checkpointId = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/
 const indexCoordinator = 'auto-repository-index'
 async function wakeIndex(e: Env) {
   if (indexEnabled(e)) await e.AGENT.get(e.AGENT.idFromName(indexCoordinator)).wakeIndex()
@@ -1775,17 +1776,29 @@ export default {
         const saved = JSON.parse(prefs?.value || '{}')
         const offset = b.offset ?? 0
         if (!Number.isSafeInteger(offset) || offset < 0) throw Error('Invalid task page.')
+        const lookup = b.checkpointId
+        if (lookup !== undefined && (typeof lookup !== 'string' || !checkpointId.test(lookup)))
+          throw Error('Invalid checkpoint.')
         const tasks = await e.DB.prepare(
           `SELECT id,state,created,
           substr(COALESCE(json_extract(request,'$.resumeGoal'),json_extract(request,'$.task'),json_extract(result,'$.originalGoal')),1,150) goal,
           json_extract(result,'$.stage') stage,json_extract(result,'$.test.exit') test,
           COALESCE(json_extract(result,'$.pr.url'),json_extract(result,'$.previousPR')) pr
-          FROM jobs WHERE scope=? AND created>? AND (
+          FROM jobs WHERE scope=? AND created>? ${lookup ? 'AND id=?' : ''} AND (
             (state in ('running','queued') AND json_extract(request,'$.mode')='edit' AND json_extract(request,'$.autonomous') IS NULL AND json_extract(request,'$.repo')=? AND json_extract(request,'$.sha')=? AND json_extract(request,'$.model') IS NOT 'crew')
             OR (state='done' AND json_extract(result,'$.agentEdit')=1 AND json_extract(result,'$.repo')=? AND json_extract(result,'$.baseSha')=?))
           ORDER BY created DESC,rowid DESC LIMIT 21 OFFSET ?`,
         )
-          .bind('project:' + p.id, Date.now() - agentWindow, p.repo, b.sha, p.repo, b.sha, offset)
+          .bind(
+            'project:' + p.id,
+            Date.now() - agentWindow,
+            ...(lookup ? [lookup] : []),
+            p.repo,
+            b.sha,
+            p.repo,
+            b.sha,
+            offset,
+          )
           .all()
         return json({
           tasks: tasks.results.slice(0, 20),
@@ -1899,6 +1912,21 @@ export default {
         return json(await runShell(e, clean(b.files), b.cmd))
       }
       if (u.pathname === '/api/run' || u.pathname === '/api/stream') {
+        // A browser can lose the response after enqueue. Its random ID lets it
+        // look up that single run. The jobs primary key prevents duplicate inserts.
+        const submission = b.checkpointId
+        delete b.checkpointId
+        if (
+          submission !== undefined &&
+          (typeof submission !== 'string' ||
+            !checkpointId.test(submission) ||
+            u.pathname !== '/api/run' ||
+            b.mode !== 'edit' ||
+            b.model === 'crew' ||
+            !b.project ||
+            !b.sha)
+        )
+          throw Error('Invalid checkpoint.')
         if (
           b.publish &&
           (!(await githubKey(e)) ||
@@ -2075,7 +2103,7 @@ export default {
           if (b.mode !== 'ask' || b.publish) throw Error('Invalid mode.')
           return (await generate(e, b, true, false, ctx)) as Response
         }
-        const id = await dispatch(e, b)
+        const id = await dispatch(e, b, submission)
         return json({ id, opened })
       }
       if (u.pathname === '/api/job-events') {
