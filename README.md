@@ -155,7 +155,11 @@ Attachment requests skip repository retrieval, project history writes and respon
 
 Start a request with an English or Vietnamese instruction. The composer uses local rules to suggest a route without a model call. Try “Plan a migration”, “Fix the failing tests”, “Research Workers AI” or “OCR this image”. Tap the mode label to override the suggestion. Ambiguous requests default to Ask.
 
-Plan is read-only. Inferred Agent edits require confirmation and skip automatic PR creation. Research opens with a private question and a blank public topic. AI Studio waits for a file and your confirmation. Research and media analysis may incur fees when started.
+Plan is read-only. On a new GitHub project, choose **Edit only** or supply a sandbox test command and choose **Run & draft PR**. The latter requests a draft for this run. Automatic drafts on later runs require the checkbox. Configure tests through **PR settings** or use **Draft PR** after reviewing changes. Tests run against the open workspace files. Repositories without a configured command skip testing and automatic drafts. Research opens with a private question and a blank public topic. AI Studio waits for a file and your confirmation. Research and media analysis may incur fees when started.
+
+## Continue an Agent task
+
+Use **Continue**, or send “Continue” or “Tiếp tục” after an edit. The Agent runs another job with the original request, current files, previous summary and test status. **Resume edit** asks before resuming a different conversation in this project. Recent completed jobs can restore their changed files for up to 24 hours on the same commit. Local conflicts block restoration. Review the diff before requesting a draft. Existing drafts are linked for review and are not automatically updated or merged.
 
 ## Long-term project memory
 

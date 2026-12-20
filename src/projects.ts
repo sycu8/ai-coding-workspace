@@ -99,10 +99,21 @@ export async function events(db: D1Database, id: string, limit = 20) {
   return (
     await db
       .prepare(
-        'SELECT created,sha,task,answer,route FROM project_events WHERE project=? ORDER BY created DESC LIMIT ?',
+        `SELECT ev.id,ev.created,ev.sha,ev.task,ev.answer,ev.route,
+        EXISTS(SELECT 1 FROM jobs j WHERE j.id=ev.id AND j.state='done' AND j.created>=? AND
+        (json_extract(j.result,'$.agentEdit')=1 OR ev.route LIKE '% · Code %')) resumable
+        FROM project_events ev WHERE ev.project=? ORDER BY ev.created DESC LIMIT ?`,
       )
-      .bind(id, limit)
-      .all<{ created: number; sha: string; task: string; answer: string; route: string }>()
+      .bind(Date.now() - 86400000, id, limit)
+      .all<{
+        id: string
+        resumable: number
+        created: number
+        sha: string
+        task: string
+        answer: string
+        route: string
+      }>()
   ).results
 }
 export async function enrich(db: D1Database, b: any) {

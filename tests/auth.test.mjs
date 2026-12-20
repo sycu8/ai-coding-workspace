@@ -462,6 +462,35 @@ test('Worker Access JWT, origin and isolation', async () => {
     )
     assert.equal((await (await library('delete', { project: '11', id })).json()).deleted, true)
     assert.equal((await library('get', { project: '11', id })).status, 400)
+    const prior = { id: 'old-job', project: '11', repo: 'sycu8/demo', sha: 'a'.repeat(40) }
+    await db
+      .prepare("INSERT INTO jobs(id,created,state,scope,result) VALUES(?,?,'done','project:11',?)")
+      .bind(
+        prior.id,
+        Date.now(),
+        JSON.stringify({
+          baseSha: prior.sha,
+          route: 'Plan model · Code model',
+          summary: 'done',
+          updated: { 'app.tsx': 'patch' },
+        }),
+      )
+      .run()
+    await db
+      .prepare(
+        "INSERT INTO project_events VALUES(?,'11',?,?, 'Fix UI','done','Plan model · Code model')",
+      )
+      .bind(prior.id, Date.now(), prior.sha)
+      .run()
+    const recovered = await (await post('resume', prior)).json()
+    assert.equal(recovered.goal, 'Fix UI')
+    assert.equal(recovered.updated['app.tsx'], 'patch')
+    const projectData = await (await post('project', { id: '11' })).json()
+    assert.equal(projectData.events.find((row) => row.id === prior.id).resumable, 1)
+    for (const change of [{ sha: 'b'.repeat(40) }, { project: '12' }, { repo: 'sycu8/other' }])
+      assert.equal((await post('resume', { ...prior, ...change })).status, 400)
+    await db.prepare('UPDATE jobs SET created=0 WHERE id=?').bind(prior.id).run()
+    assert.equal((await post('resume', prior)).status, 400)
     const attached = {
       project: '11',
       repo: 'sycu8/demo',
