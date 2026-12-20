@@ -150,7 +150,7 @@ test('Worker Access JWT, origin and isolation', async () => {
       403,
     )
     let status = await mf.dispatchFetch(domain + '/api/status', { headers: owner })
-    assert.deepEqual((await status.json()).models, ['auto','workers', 'glm', 'granite', 'gemma'])
+    assert.deepEqual((await status.json()).models, ['auto', 'workers', 'glm', 'granite', 'gemma'])
     const keyRequest = (model, value, origin = domain) =>
       mf.dispatchFetch(domain + '/api/keys', {
         method: 'POST',
@@ -227,7 +227,14 @@ test('Worker Access JWT, origin and isolation', async () => {
       .trim()
       .split('\n')
       .map((line) => JSON.parse(line))
-    assert.equal(lines[0].t, 'OK')
+    assert.equal(
+      lines
+        .filter((x) => x.t)
+        .map((x) => x.t)
+        .join(''),
+      'OK',
+    )
+    assert.ok(lines.some((x) => x.stage === 'Checking answer · Clef 2'))
     assert.equal(lines.at(-1).model, 'grok')
     assert.match(lines.at(-1).route, /astra → grok/)
     const metrics = await (await mf.dispatchFetch(domain + '/api/metrics', { headers: owner })).json()

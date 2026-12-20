@@ -1,4 +1,4 @@
-// The stream carries stage labels only. Always load the authoritative result via the job endpoint.
+// The stream carries timestamped stage labels only. Always load the authoritative result via the job endpoint.
 export async function* progress(id, signal) {
   const r = await fetch('/api/job-events', {
     method: 'POST',
@@ -21,7 +21,8 @@ export async function* progress(id, signal) {
         if (!frame.startsWith('data: ')) continue
         const event = JSON.parse(frame.slice(6))
         if (event.end) return
-        if (event.stage) yield event.stage
+        if (event.history) yield event.history
+        else if (event.stage) yield event.stage
       }
     }
   } finally {

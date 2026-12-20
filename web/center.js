@@ -347,7 +347,7 @@ export function center(ctx, initial = 'home') {
         'Auto + Agent',
         'After a failed test the agent can patch once and rerun. API charges may apply.',
       )
-      const repair = field(f, 'Allow one repair attempt', 'checkbox', s.repair)
+      const repair = field(f, 'Allow one repair attempt', 'checkbox', s.repair !== false)
       const cmd = field(f, 'Sandbox test command', 'text', s.test || '')
       button(f, 'Save for this tab', () => {
         s.repair = repair.checked

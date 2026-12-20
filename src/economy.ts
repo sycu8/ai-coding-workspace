@@ -41,7 +41,7 @@ export function outputBudget(mode: string, task: string, saving: boolean, hard =
   if (/\b(brief|short|concise|one sentence|tl;dr)\b|ngắn gọn|tóm tắt/i.test(task)) return 512
   if (saving) return 1024
   if (
-    /\b(comprehensive|detailed|complete|full|in depth|exhaustive|long form)\b|chi tiết|đầy đủ|toàn bộ|chuyên sâu/i.test(
+    /\b(comprehensive|detailed|complete|full|prompt|prompts|in depth|exhaustive|long form)\b|chi tiết|đầy đủ|toàn bộ|chuyên sâu/i.test(
       task,
     )
   )

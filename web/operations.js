@@ -140,6 +140,9 @@ export function queue(box, ctx, { add, field, button, panel }) {
       const open = new Map(
         Array.from(list.querySelectorAll('pre'), (el) => [el.dataset.job, el.textContent]),
       )
+      const expanded = new Set(
+        Array.from(list.querySelectorAll('details[open]'), (el) => el.dataset.task),
+      )
       list.replaceChildren()
       const active = jobs.filter((j) => ['queued', 'running'].includes(j.state))
       add(
@@ -177,6 +180,21 @@ export function queue(box, ctx, { add, field, button, panel }) {
             .filter(Boolean)
             .join(' · '),
         )
+        if (job.timeline) {
+          const items = JSON.parse(job.timeline)
+          if (items.length) {
+            const section = add(row, 'details', '', 'execution')
+            section.dataset.task = job.id
+            section.open = expanded.has(job.id)
+            add(section, 'summary', 'Activity · ' + items.length + ' steps')
+            const steps = add(section, 'ol')
+            for (const item of items) {
+              const li = add(steps, 'li')
+              add(li, 'time', new Date(item.at).toLocaleTimeString([], { hour12: false }))
+              add(li, 'span', item.label)
+            }
+          }
+        }
         if (job.agents) {
           const agents = JSON.parse(job.agents),
             shared = JSON.parse(job.shared || '{}')

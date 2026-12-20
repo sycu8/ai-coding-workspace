@@ -46,9 +46,9 @@ Each GitHub repository gets its own project. Pick a file and try a focused reque
 
 ## Auto routing
 
-**Auto** is the default for chat, project edits and the parallel task queue. Type the outcome you want. On an uncached request Clef 2 considers the task, recent conversation, project notes, available files and relevant excerpts. It chooses a direct answer, investigation, synthesis, focused edit or planned edit. A generation model writes the response or proposes the patch. Clef 2 chooses once for planning and coding. A focused edit can skip the planning call. All automatic patches still go through review. Routing cannot grant write or merge permissions.
+**Auto** is the default for chat, project edits and the parallel task queue. Type the outcome you want. On an uncached request Clef 2 considers the task, recent conversation, project notes, available files and relevant excerpts. It chooses a direct answer, investigation, synthesis, focused edit or planned edit. A generation model writes the response or proposes the patch. Clef 2 selects the planning and coding models together. A focused edit can skip the planning call. All automatic patches still go through review. Routing cannot grant write or merge permissions.
 
-**Auto → Advanced** lets you select a model or keep generation on Workers AI. Complex requests in Auto may send context to connected external providers. Simple or uncertain tasks stay on Workers AI. When a choice is unavailable, recent cost, latency and ratings inform the fallback. Project savings mode skips routing and uses Gemma with a smaller context window. Cached answers skip inference. Quota failures before output can switch to another eligible provider.
+**Auto → Advanced** lets you select a model or keep generation on Workers AI. Complex requests in Auto may send context to connected external providers. Simple or uncertain tasks stay on Workers AI. When a choice is unavailable, recent cost, latency and ratings inform the fallback. Project savings mode skips extra checks and uses Gemma with a smaller context window. New edit requests stay read-only if intent cannot be confirmed. Cached answers skip inference. Quota failures before output can switch to another eligible provider.
 
 | Task | Default model | USD / million input | USD / million output |
 | --- | --- | ---: | ---: |
@@ -86,7 +86,7 @@ Media previews use multipart JPEG and WAV uploads. Access, origin, size and form
 
 ## Output budgets and benchmarks
 
-Ask defaults to a concise response. Request a detailed explanation when needed. The maximum generation budget is 512 tokens for short answers, 1,536 for ordinary questions, 3,072 for complex questions and 8,192 for explicit long answers. Savings mode caps Ask at 1,024. Provider limits and reasoning tokens can reduce visible output. A truncated response is marked and excluded from cache. Edits use up to 4,096 tokens and planning and review use up to 1,024 each.
+Generation budgets apply per call. Short replies use up to 512 tokens, ordinary questions 1,536, complex questions 3,072 and prompt writing or detailed answers 8,192. Edits use up to 4,096 tokens. Planning and review use up to 1,024 each. On a provider length stop, the same model continues in the same reply for up to four parts per attempt. Savings mode limits ordinary replies to 1,024 tokens per part and allows two parts. Additional calls count toward project costs. Stop, filters, budget limits and repeated output end continuation. Partial replies stay visible and skip caching and project learning. Incomplete patches are discarded.
 
 **Performance & costs → Model benchmarks** shows the most recent comparison. The optional four-model suite uses three public prompts, a 512-token limit per request and no fallback. It saves metrics and exact-match results. Generated code is never executed or scored. The suite stays off unless explicitly armed by an operator for one run. An atomic claim prevents duplicate runs. It reserves at least $0.15 per request against a $2 estimated budget and checks remaining capacity before each round. Provider billing is separate. A missing usage field means unknown cost.
 
@@ -155,7 +155,11 @@ When a project is selected, attached-file questions include that project’s ins
 
 ## Smart Composer
 
-Start a request with an English or Vietnamese instruction. The composer uses local rules to suggest a route without a model call. Try “Plan a migration”, “Fix the failing tests”, “Research Workers AI” or “OCR this image”. Tap the mode label to override the suggestion. Ambiguous requests default to Ask.
+Type an instruction in English or Vietnamese. The composer has a single Auto control. For a new edit request, local rules check the lead instruction and Clef 2 confirms edit intent. Questions, attachments, bare confirmations and ambiguous requests stay read-only. Try “Plan a migration”, “Fix the failing tests”, “Research Workers AI” or “OCR this image”.
+
+Expand **Activity** to see actual source reads, model switches, edits, test outcomes, reviews and draft creation. Completed project edits retain their steps in Agent tasks. Auto checks generated answers and proposed edits with Clef 2. A clear defect can trigger one revision or repair. The replacement answer must pass rechecking. Draft publication still requires the configured tests and review. You can turn off the retry under **Allow one repair attempt**.
+
+**Project Brain** learns coding conventions from default-branch merges by the owner and merges with an active owner approval for the final head. Every GitHub sync checks up to four eligible repositories, sampling up to three unseen merges per repository from the latest 12 closed PRs. It keeps up to 12 examples per repository and branch, saving PR numbers, head IDs and fixed pattern labels such as regression tests and type-only imports. It skips large PRs over 100 files. Only aggregate patterns and PR numbers enter project context. These examples cannot grant permissions.
 
 Plan is read-only. On a new GitHub project, choose **Edit only** or supply a sandbox test command and choose **Run & draft PR**. The latter requests a draft for this run. Automatic drafts are enabled by default for all projects. Uncheck the option in PR settings to opt out. The project test command and preference sync across devices. Never put credentials in a command. Configure tests through **PR settings** or use **Draft PR** after reviewing changes. Tests run against the open workspace files. Repositories without a configured command skip testing and automatic drafts. Research opens with a private question and a blank public topic. AI Studio waits for a file and your confirmation. Research and media analysis may incur fees when started.
 

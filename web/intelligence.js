@@ -178,6 +178,7 @@ export function insights(root, api, project, watch, workspace) {
 export function commits(parent, project, watch) {
   const area = add(parent, 'section', '', 'brainCard headWatch')
   add(area, 'strong', 'GitHub · ' + project.branch)
+  if (watch?.approved) add(area, 'p', watch.approved)
   if (watch?.issue) add(area, 'p', watch.issue)
   if (!watch?.heads?.length) {
     add(area, 'p', 'Waiting for the next GitHub sync. Checks run every 15 minutes.')

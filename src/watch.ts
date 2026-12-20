@@ -1,3 +1,4 @@
+import { approvedNotes } from './approved'
 import { clean, valid, type Files } from './core'
 import { github } from './github'
 import { project, secretPattern, type Project } from './projects'
@@ -105,6 +106,7 @@ export async function watchInfo(db: D1Database, p: Project) {
   return {
     policy: { ...cfg, enabled: !!enabled(cfg, p) },
     heads: w.heads || [],
+    approved: await approvedNotes(db, p),
     checked: w.checked,
     issue: w.issue,
     last,
@@ -234,6 +236,7 @@ export async function autonomousRun(
   generate: (input: any) => Promise<any>,
   test: (files: Files, cmd: string) => Promise<any>,
   token: () => Promise<string>,
+  step?: (label: string) => Promise<void>,
 ) {
   const gate = async () => {
     const cfg = readPolicy(await load(db, policyKey(b.project)))
@@ -262,6 +265,7 @@ export async function autonomousRun(
   }
   await gate()
   const paths = Object.keys(b.files).filter(writable)
+  await step?.('Read ' + paths.join(', '))
   const inspect = await generate({
     ...b,
     mode: 'ask',
@@ -295,6 +299,7 @@ export async function autonomousRun(
   )
   result.summary = proposal
   await gate()
+  await step?.('Editing · ' + finding.path)
   const edit = await generate({
     ...b,
     mode: 'edit',
@@ -319,6 +324,7 @@ export async function autonomousRun(
     return result
   }
   await gate()
+  await step?.('Review')
   const review = await generate({
     ...b,
     mode: 'review',
@@ -332,13 +338,16 @@ export async function autonomousRun(
     return result
   }
   await gate()
+  await step?.('Running tests')
   const check = await test(clean({ ...b.files, ...edit.updated }), b.test)
+  await step?.(check.exit === 0 ? 'Tests passed' : 'Tests failed')
   result.test = { exit: check.exit }
   if (check.exit !== 0) {
     result.summary += '\nSandbox tests did not pass.'
     return result
   }
   await gate()
+  await step?.('Creating draft PR')
   const key = await token()
   if (!key) throw Error('GitHub connection required.')
   // Only this fixed draft capability is exposed to the review pipeline.

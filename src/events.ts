@@ -3,7 +3,7 @@ export class Stages {
   send(stage?: string) {
     for (const fn of this.listeners) fn(stage)
   }
-  open() {
+  open(history?: { label: string; at: number }[], stage?: string) {
     let dispose = () => {}
     const body = new ReadableStream<Uint8Array>({
       start: (c) => {
@@ -27,6 +27,8 @@ export class Stages {
         }
         this.listeners.add(push)
         c.enqueue(encoder.encode(': connected\n\n'))
+        if (history?.length) c.enqueue(encoder.encode('data: ' + JSON.stringify({ history }) + '\n\n'))
+        else if (stage) push(stage)
       },
       cancel: () => dispose(),
     })

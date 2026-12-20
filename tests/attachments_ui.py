@@ -16,7 +16,7 @@ with sync_playwright() as pl:
   p.wait_for_selector('#task')
   p.fill('#task','Fix the login bug')
   p.evaluate("""()=>{const data=new DataTransfer();for(let name of ['one.js','two.csv','three.txt'])data.items.add(new File(['private file'],name));document.querySelector('#task').dispatchEvent(new DragEvent('drop',{dataTransfer:data,bubbles:true,cancelable:true}))}""")
-  assert p.inner_text('#mode')=='Ask' and not requests
+  assert p.get_attribute('#composer','data-route')=='ask' and not requests
   p.click('[aria-label="Remove three.txt"]')
   p.click('#send')
   p.wait_for_selector('#thread :text("Done")')

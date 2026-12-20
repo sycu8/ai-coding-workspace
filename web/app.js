@@ -268,7 +268,7 @@ function modelSettings() {
   const picker = $('#model')
   dialog(
     'Model routing',
-    '<p>Clef 2 uses your request, project memory and available sources to choose a model and approach. Auto can use connected external providers.</p>' +
+    '<p>Clef 2 uses your request and project context to choose whether to answer or edit, select a model and check the result. Auto can use connected external providers.</p>' +
       '<button id="resetModel" class="primary">' +
       (manualModel ? 'Use Auto' : 'Auto · Clef 2 ✓') +
       '</button>' +
@@ -402,7 +402,7 @@ function sidebar() {
 const tips = publicDemo
   ? ['Make the button orange', 'Preview on mobile', 'Reset the sample']
   : ['Explain the project structure', 'Refine the home page', 'Check the mobile layout']
-const readOnly = 'Ask · Read-only · No commands run or files changed'
+const readOnly = 'Read-only · No commands run or files changed'
 function evidence(status, sources, missing = []) {
   const files =
     sources?.map(
@@ -439,6 +439,45 @@ function sourceLabel(report) {
       : '')
   )
 }
+let steps = []
+function timeline(items, active = false) {
+  if (!items?.length) return ''
+  return (
+    '<details class="execution" ' +
+    (active ? 'open' : '') +
+    '><summary>' +
+    (active ? 'Working' : 'Activity') +
+    ' · ' +
+    items.length +
+    ' steps</summary><ol>' +
+    items
+      .map(
+        ({ label, at }) =>
+          '<li><time>' +
+          escape(new Date(at).toLocaleTimeString([], { hour12: false })) +
+          '</time><span>' +
+          escape(stageLabel(label)) +
+          '</span></li>',
+      )
+      .join('') +
+    '</ol></details>'
+  )
+}
+function advanceStep(label, items) {
+  if (items?.length) steps = items.slice(-64)
+  else if (label && steps.at(-1)?.label !== label)
+    steps = [...steps.slice(-63), { label, at: Date.now() }]
+  const box = $('#thread'),
+    target = $('#liveSteps')
+  if (!target) return
+  const follow = box.scrollHeight - box.scrollTop - box.clientHeight < 90
+  const collapsed = target.querySelector('details:not([open])')
+  target.innerHTML = timeline(steps, true)
+  if (collapsed && target.firstElementChild) target.firstElementChild.open = false
+  const list = target.querySelector('ol')
+  if (list) list.scrollTop = list.scrollHeight
+  if (follow) box.scrollTop = box.scrollHeight
+}
 function chat() {
   const t = thread(),
     el = $('#thread')
@@ -452,6 +491,7 @@ function chat() {
           (m.user
             ? escape(m.text)
             : '<b>Orange Code</b>' +
+              timeline(m.timeline) +
               sourceLabel(m.report) +
               sanitize.sanitize(marked.parse(m.text), {
                 ALLOWED_TAGS: [
@@ -491,7 +531,7 @@ function chat() {
         : 'What will you build?') +
       '</h1><p>' +
       (state.project
-        ? 'Ask about your code or switch to Agent to edit files.'
+        ? 'Ask a question or describe the change you want.'
         : 'Start with the sample or open a GitHub project.') +
       '</p>' +
       tips
@@ -508,10 +548,13 @@ function chat() {
         )
         .join('') +
       '</div>'
+  if (busy && state.job) steps = state.job.steps || []
   if (busy)
     el.insertAdjacentHTML(
       'beforeend',
-      '<div class="bubble"><b>Working…</b> <small>Reading context and generating a response</small></div>',
+      '<div class="bubble"><div id="liveSteps" role="status">' +
+        (timeline(steps, true) || 'Working…') +
+        '</div></div>',
     )
   el.scrollTop = t.length || busy ? el.scrollHeight : 0
   $('#send').innerHTML = icon(busy ? 'Square' : 'ArrowUp')
@@ -750,6 +793,7 @@ async function agentTasks() {
               { text: restored.goal, user: true, agent: restored },
               {
                 text: restored.summary,
+                timeline: restored.timeline,
                 meta: [
                   restored.model,
                   restored.check,
@@ -931,6 +975,7 @@ async function restoreAgent(last, opening = false) {
     ...last,
     goal: r.goal,
     summary: r.summary,
+    timeline: r.timeline,
     paths,
     legacy: false,
     model: r.model,
@@ -960,7 +1005,9 @@ async function createPR(confirmed = false) {
     command = state.test
   const snapshot = JSON.stringify(state.files)
   log('❯ ' + state.test)
+  if (busy) advanceStep('Running tests')
   const check = await api('terminal', { files: state.files, cmd: state.test })
+  if (busy) advanceStep(check.exit === 0 ? 'Tests passed' : 'Tests failed')
   log(check.stdout + '\n↳ exit ' + check.exit)
   if (
     active !== state ||
@@ -969,6 +1016,7 @@ async function createPR(confirmed = false) {
     snapshot !== JSON.stringify(state.files)
   )
     throw Error('Tests failed or files changed. PR skipped.')
+  if (busy) advanceStep('Creating draft PR')
   const r = await api('github', {
     method: 'pr',
     project: state.project,
@@ -979,6 +1027,7 @@ async function createPR(confirmed = false) {
     changes: diff(),
     title: thread()[0]?.text || 'Orange Code update',
   })
+  if (busy) advanceStep('Draft PR created')
   active.pr = r.url
   if (state !== active) return
   save()
@@ -999,6 +1048,8 @@ let applying = false
 async function poll() {
   const version = ++pollVersion
   const id = state.job.id
+  steps = state.job.steps || []
+  advanceStep('Queued')
   let attempts = 0,
     live = true
   try {
@@ -1010,8 +1061,9 @@ async function poll() {
         try {
           for await (const stage of progress(id, watch.signal)) {
             if (version !== pollVersion) return
-            const label = $('#thread .bubble:last-child small')
-            if (label) label.textContent = stageLabel(stage)
+            if (Array.isArray(stage)) advanceStep(null, stage)
+            else advanceStep(stage)
+            state.job.steps = steps
           }
         } catch {
           live = false
@@ -1024,14 +1076,16 @@ async function poll() {
       const r = await api('job', { id })
       if (version !== pollVersion || state.job?.id !== id) return
       if (r.state === 'running' && r.result?.stage) {
-        const progress = $('#thread .bubble:last-child small')
-        if (progress) progress.textContent = stageLabel(r.result.stage)
+        advanceStep(r.result.stage, r.result.timeline)
       }
       if (r.state === 'cancelled') {
-        thread().push({ text: 'Stopped receiving results.' })
+        thread().push({ text: 'Stopped receiving results.', timeline: steps })
         break
       }
-      if (r.state === 'error') throw Error(r.result.error)
+      if (r.state === 'error') {
+        advanceStep('Stopped', r.result.timeline)
+        throw Error(r.result.error)
+      }
       if (r.state === 'done') {
         applying = true
         const d = r.result
@@ -1055,6 +1109,7 @@ async function poll() {
           }
         thread().push({
           text: d.summary,
+          timeline: d.timeline?.length ? d.timeline : steps,
           report: state.project
             ? evidence(
                 'Agent · ' +
@@ -1102,8 +1157,15 @@ async function poll() {
             d.approved !== false &&
             state.repo &&
             d.test?.exit === 0
-          )
-            await createPR(true)
+          ) {
+            const message = thread().findLast((m) => m.timeline)
+            if (message) steps = message.timeline
+            try {
+              await createPR(true)
+            } finally {
+              if (message) message.timeline = steps
+            }
+          }
         } else if (state.project)
           thread().push({
             text: 'No file changes returned. Open the relevant files or refine the task.',
@@ -1114,7 +1176,7 @@ async function poll() {
       await new Promise((resolve) => setTimeout(resolve, attempts < 30 ? 900 : 4000))
     }
   } catch (e) {
-    if (version === pollVersion) thread().push({ text: e.message })
+    if (version === pollVersion) thread().push({ text: e.message, timeline: steps })
   } finally {
     if (version !== pollVersion) return
     applying = false
@@ -1131,6 +1193,8 @@ async function workspaceDigest(files) {
 }
 async function ask(body, start, missing) {
   let sources,
+    review = false,
+    partial = false,
     replay = false
   controller = new AbortController()
   let answer = '',
@@ -1149,7 +1213,7 @@ async function ask(body, start, missing) {
     let pending = ''
     const el = $('#thread .bubble:last-child')
     el.style.whiteSpace = 'pre-wrap'
-    el.textContent = ''
+    el.innerHTML = '<div id="liveSteps" role="status">' + timeline(steps, true) + '</div>'
     if (body.project) {
       const note = document.createElement('small')
       note.textContent = readOnly
@@ -1165,6 +1229,14 @@ async function ask(body, start, missing) {
       let chunk = ''
       for (const line of lines) {
         const d = JSON.parse(line)
+        if (d.stage) advanceStep(d.stage)
+        if (d.partial) partial = true
+        if (d.replace) {
+          chunk = ''
+          answer = d.replace
+          output.data = answer
+        }
+        if (d.review) review = true
         if (d.t) chunk += d.t
         if (d.done) {
           model = d.route || d.model
@@ -1181,10 +1253,11 @@ async function ask(body, start, missing) {
         if (follow) box.scrollTop = box.scrollHeight
       }
     }
-    if (!model || !answer) throw Error('Incomplete response.')
+    if (partial || !model || !answer) throw Error('Response interrupted · partial text preserved.')
     if (body.attachments) tray.clear()
     thread().push({
       text: answer,
+      timeline: steps,
       report: body.project
         ? evidence(
             readOnly +
@@ -1198,6 +1271,7 @@ async function ask(body, start, missing) {
           )
         : undefined,
       meta:
+        (review ? 'Review needed · ' : '') +
         model +
         ' · first token ' +
         first +
@@ -1208,7 +1282,9 @@ async function ask(body, start, missing) {
   } catch (e) {
     thread().push({
       report: body.project ? evidence(readOnly, undefined, missing) : undefined,
-      text: answer + (answer ? '\n\n' : '') + (controller.signal.aborted ? 'Stopped.' : e.message),
+      text: answer || (controller.signal.aborted ? 'Stopped.' : e.message),
+      timeline: steps,
+      meta: answer ? (controller.signal.aborted ? 'Stopped.' : e.message) : '',
     })
   } finally {
     controller = null
@@ -1241,19 +1317,7 @@ function routeDraft() {
           ? 'edit'
           : intent(draft)
   if (!busy) mode = route === 'edit' ? 'edit' : 'ask'
-  const label = {
-    ask: 'Ask',
-    edit: 'Agent',
-    plan: 'Plan',
-    deep: 'Deep',
-    research: 'Web',
-    media: 'Media',
-    ocr: 'OCR',
-  }[route]
-  const button = $('#mode')
-  button.innerHTML = icon(mode === 'edit' ? 'PenLine' : 'MessageSquare') + label
-  button.title = (override ? 'Manual' : 'Auto') + ' · ' + label + ' · Tap to switch'
-  button.dataset.route = route
+  $('#composer').dataset.route = route
   if (!busy) {
     $('#send').title =
       {
@@ -1280,7 +1344,7 @@ async function send(choice, selected) {
   }
   let task = $('#task').value.trim()
   if (!task) return $('#task').focus()
-  const route = selected ? 'edit' : routeDraft()
+  let route = selected ? 'edit' : routeDraft()
   if (selected) mode = 'edit'
   const started = performance.now()
   const pending = tray?.list() || []
@@ -1345,6 +1409,37 @@ async function send(choice, selected) {
       ? continuationTask(prior)
       : ('Next instruction: ' + task + '\n' + continuationTask(prior)).slice(0, 4800)
   } else if (mode === 'edit' && turn?.goal) task = turn.goal
+  // Only a direct, local edit candidate can be sent to Clef for write classification.
+  // Questions, attachments, prior context and project memory cannot create write authority.
+  if (
+    route === 'edit' &&
+    !selected &&
+    !prior &&
+    !turn &&
+    !override &&
+    !manualModel &&
+    !choice &&
+    !publicDemo
+  ) {
+    const current = state,
+      conversation = thread()
+    reading = true
+    $('#send').disabled = true
+    try {
+      const selection = await api('intent', { task, project: state.project }).catch(() => null)
+      if (
+        current !== state ||
+        conversation !== thread() ||
+        $('#task').value.trim() !== task ||
+        tray?.list().length
+      )
+        return toast('Draft changed. Send again.')
+      if (selection?.mode !== 'edit') route = mode = 'ask'
+    } finally {
+      reading = false
+      $('#send').disabled = false
+    }
+  }
   const inferredEdit = route === 'edit' && !override && !prior
   if (inferredEdit && !choice) {
     if (state.project && !state.archived && state.sha && !state.pr) {
@@ -1390,6 +1485,7 @@ async function send(choice, selected) {
         .slice(-2100)
   if (turn?.preceding) thread().push(...turn.preceding)
   thread().push({ user: true, text: shown, revision: state.sha })
+  steps = [{ label: 'Reading context', at: Date.now() }]
   busy = true
   $('#task').value = ''
   $('#task').style.height = ''
@@ -1411,7 +1507,10 @@ async function send(choice, selected) {
         prior?.goal || turn?.goal || task,
         prior ? continuationHistory(prior) : turn?.hints || '',
         prior?.paths || [],
-        async (path, repo, sha) => (await api('github', { method: 'file', path, repo, sha })).text,
+        async (path, repo, sha) => {
+          advanceStep('Reading ' + path)
+          return (await api('github', { method: 'file', path, repo, sha })).text
+        },
       )
       if (active !== state) throw Error('Project switched. Send again.')
       for (const [p, v] of Object.entries(selection.files))
@@ -1444,7 +1543,7 @@ async function send(choice, selected) {
       dirtyPaths,
       parentId: prior?.parentId,
       resumeGoal: prior?.goal,
-      repair: !!state.repair,
+      repair: state.repair !== false,
       sourcePaths,
       autoSources: mode === 'edit' && !manualModel,
       cache: !!state.cache && !turn && !missing?.length,
@@ -1486,6 +1585,7 @@ async function send(choice, selected) {
     }
     state.job = {
       id,
+      steps,
       missing,
       before: JSON.stringify(baseline),
       goal: prior?.goal || task,
@@ -1497,7 +1597,7 @@ async function send(choice, selected) {
     save()
     await poll()
   } catch (e) {
-    thread().push({ text: e.message })
+    thread().push({ text: e.message, timeline: steps })
     busy = false
     save()
     chat()
@@ -1712,11 +1812,12 @@ function stageLabel(stage) {
   return (
     {
       plan: 'Planning',
-      edit: 'Editing and testing',
+      edit: 'Editing',
+      running: 'Starting task',
       review: 'Review',
       repair: 'Repair and retest',
       ask: 'Analyze',
-    }[stage] || 'Running'
+    }[stage] || stage
   )
 }
 function jobLabel(job) {
@@ -2615,14 +2716,6 @@ const actions = {
     if (!$('#task').value.trim()) $('#task').value = 'Continue'
     return send(undefined, selected)
   },
-  mode: () => {
-    if (busy || reading || tray?.list().length)
-      return toast('Finish the current request or remove attachments first.')
-    const route = $('#mode').dataset.route
-    mode = route === 'ask' ? 'edit' : 'ask'
-    override = true
-    chat()
-  },
   new: () => {
     manualModel = false
     tray?.clear()
@@ -2765,7 +2858,7 @@ const actions = {
   help: () =>
     dialog(
       'Orange Code',
-      '<p>Find a repo in Projects. Save decisions in Memory. Choose <b>Ask</b> to read code, or switch to <b>Agent</b> to create patches and run tests. Open files to include them in context.</p><p>Preview combines open HTML, CSS and JS in a sandboxed iframe. Terminal runs in isolation.</p><p>Use Ctrl or Cmd + Shift + P to find commands and files, Ctrl or Cmd + K for a new task and Ctrl or Cmd + S to download a ZIP.</p><button data-act="download" class="primary">Download open files</button>',
+      '<p>Find a repo in Projects. Save decisions in Memory. Ask about your code or describe a change. <b>Auto</b> selects an approach and checks the result. Expand Activity to see the steps. Open files to include them in context.</p><p>Preview combines open HTML, CSS and JS in a sandboxed iframe. Terminal runs in isolation.</p><p>Use Ctrl or Cmd + Shift + P to find commands and files, Ctrl or Cmd + K for a new task and Ctrl or Cmd + S to download a ZIP.</p><button data-act="download" class="primary">Download open files</button>',
     ),
   board,
   usage: dashboard,
@@ -2809,7 +2902,6 @@ document.addEventListener('click', async (ev) => {
         'syncPanel',
         'refreshRepo',
         'connect',
-        'mode',
       ].includes(act) ||
         i !== undefined)
     )
@@ -2931,7 +3023,6 @@ visualViewport?.addEventListener('resize', () => {
 if (publicDemo) {
   $('#task').placeholder = 'Try “orange” or “mobile”'
   $('#title').textContent = 'Demo · No AI calls'
-  $('#mode').style.display = 'none'
   $('#model').hidden = true
   document.querySelectorAll('[data-act]').forEach((el) => {
     if (

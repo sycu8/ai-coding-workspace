@@ -15,6 +15,7 @@ with sync_playwright() as pw:
   def api(r):
    path=r.request.url.split('/')[-1]
    data=r.request.post_data_json if r.request.method=='POST' else {}
+   if path=='intent':return r.fulfill(json=dict(mode='edit'))
    if path=='agents':return r.fulfill(json=dict(ok=True,tasks=[]))
    if path=='status':return r.fulfill(json=dict(local=True,github=True,user='example',models=['auto','workers','grok','astra']))
    if path=='stream':
@@ -54,7 +55,7 @@ with sync_playwright() as pw:
   page.click('#context [data-act=continueAgent]')
   page.wait_for_selector('#thread :text("Pass 2")')
   page.fill('#task','Tiếp tục')
-  assert page.inner_text('#mode')=='Agent'
+  assert page.get_attribute('#composer','data-route')=='edit'
   page.click('#send')
   page.wait_for_selector('#thread :text("Pass 3")')
   for i in (1,2):
@@ -125,14 +126,14 @@ with sync_playwright() as pw:
   third.goto('http://127.0.0.1:4118')
   third.wait_for_selector('#context [data-act=pr]')
   third.fill('#task','yes')
-  assert third.inner_text('#mode')=='Ask'
+  assert third.get_attribute('#composer','data-route')=='ask'
   third.click('#send')
   third.wait_for_selector('#thread details summary')
   assert 'Read-only' in third.inner_text('#thread') and not asks[-1]['cache']
   assert asks[-1]['model']=='auto' and goal in asks[-1]['history'] and len(runs)==6 and len(prs)==1
   assert set(asks[-1]['files'])=={'src/Badge.tsx','src/Forecast.tsx'}
   third.fill('#task','ok continue')
-  assert third.inner_text('#mode')=='Agent'
+  assert third.get_attribute('#composer','data-route')=='edit'
   third.click('#send')
   third.wait_for_selector('#localEdit')
   assert goal.splitlines()[0] in third.inner_text('#popup') and len(runs)==6

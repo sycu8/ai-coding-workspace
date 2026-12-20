@@ -1,3 +1,4 @@
+import { approvedNotes } from './approved.ts'
 import { globalContext } from './global.ts'
 import { owner, ownsRepo } from './identity.ts'
 export type Project = {
@@ -156,10 +157,11 @@ export async function enrich(db: D1Database, b: any, topic?: (s: string) => stri
   }
   const shared = ['orchestrator', 'crew'].includes(b.model)
   const cachedAsk = b.cache === true && b.mode === 'ask'
-  const [recent, record, sharedNotes, head] = await Promise.all([
+  const [recent, record, sharedNotes, approved, head] = await Promise.all([
     events(db, p.id, 60),
     knowledge(db, p.id),
     globalContext(db, p.id),
+    approvedNotes(db, p),
     db
       .prepare(
         "SELECT json_extract(value,'$.heads[0]') item FROM settings WHERE key=? AND json_extract(value,'$.repo')=? AND json_extract(value,'$.base')=?",
@@ -205,7 +207,7 @@ export async function enrich(db: D1Database, b: any, topic?: (s: string) => stri
   b.memory = {
     repo: p.repo,
     commit: b.sha,
-    notes: [p.notes, relevantNotes(record.entries, words), sharedNotes, change]
+    notes: [p.notes, approved, relevantNotes(record.entries, words), sharedNotes, change]
       .filter(Boolean)
       .join('\n'),
     history: past
