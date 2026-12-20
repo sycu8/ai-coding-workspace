@@ -1,9 +1,10 @@
+import { indexStatus, indexedSources } from './repo-index'
 import { decideWeb } from './research'
 import type { Evidence } from './live-search'
 import { clean, models } from './core'
 import { project, events, secretPattern } from './projects'
 import { checkBudget } from './monitor'
-type Env = { DB: D1Database; AI: Ai; GATEWAY: string; MEMORY?: Vectorize }
+type Env = { DB: D1Database; AI: Ai; GATEWAY: string; MEMORY?: Vectorize; REPOSITORIES?: R2Bucket }
 type Meter = (model: string, usage: any, start: number, id?: string) => Promise<void>
 async function infer(e: Env, model: string, input: any) {
   try {
@@ -198,16 +199,18 @@ async function snapshot(db: D1Database, id: string): Promise<Snapshot | null> {
   return value ? JSON.parse(value) : null
 }
 export async function vectorStatus(e: Env, id: string) {
-  const s = await snapshot(e.DB, id)
+  const s = await snapshot(e.DB, id),
+    repository = await indexStatus(e, id)
   return {
+    repository,
     enabled: !!e.MEMORY,
     count: (s?.rows.length || 0) + (s?.team?.length || 0),
     team: s?.team?.length || 0,
-    at: s?.at,
+    at: Math.max(s?.at || 0, repository?.at || 0) || undefined,
     sha: s?.sha,
   }
 }
-async function embed(e: Env, id: string, text: string[], meter: Meter) {
+export async function embed(e: Env, id: string, text: string[], meter: Meter) {
   await checkBudget(e.DB, id)
   const start = Date.now(),
     r = await infer(e, '@cf/baai/bge-m3', { text })
@@ -271,30 +274,37 @@ export async function indexProject(e: Env, b: any, meter: Meter) {
   if (old) await e.MEMORY.deleteByIds([...old.rows, ...(old.team || [])].map((x) => x.id))
   return { count: rows.length }
 }
-export async function recall(e: Env, b: any, meter: Meter) {
+export async function recall(e: Env, b: any, meter: Meter, opened?: Record<string, string>) {
   if (!e.MEMORY || !b.project || !b.sha || !b.memory) return
   const s = await snapshot(e.DB, b.project)
-  if (!s) return
-  const pool = [...(s.sha === b.sha ? s.rows : []), ...(s.team || []).filter((x) => x.commit === b.sha)]
+  const index = await indexStatus(e, b.project)
+  const useIndex = index?.sha === b.sha && index?.count
+  const pool = s
+    ? [...(s.sha === b.sha ? s.rows : []), ...(s.team || []).filter((x) => x.commit === b.sha)]
+    : []
   const eligible = pool.filter(
     (x) =>
       !Object.hasOwn(b.files, x.path) ||
       (b.files[x.path].length > 3600 && b.files[x.path].includes(x.text)),
   )
-  if (!eligible.length) return
-  const [q] = await embed(e, b.project, [b.task], meter)
-  const r = await e.MEMORY.query(q, { namespace: 'p' + b.project, topK: 6 })
-  const hits = r.matches
-    .map((m) => eligible.find((x) => x.id === m.id))
-    .filter(Boolean)
-    .slice(0, 2)
-  if (hits.length) {
-    b.memory.related = hits.map((x) => [x!.path, x!.text.slice(0, 800)])
-    b.memory.history = b.memory.history.slice(0, 1)
+  if (!eligible.length && !useIndex) return
+  const query = b.task.length < 30 && b.history ? b.history.slice(0, 550) + '\n' + b.task : b.task
+  const q =
+    query === b.task && b.queryVector ? b.queryVector : (await embed(e, b.project, [query], meter))[0]
+  const related = useIndex ? await indexedSources(e, b, q, opened).catch(() => []) : []
+  if (eligible.length && related.length < 2) {
+    const r = await e.MEMORY.query(q, { namespace: 'p' + b.project, topK: 6 })
+    for (const m of r.matches) {
+      const x = eligible.find((x) => x.id === m.id)
+      if (x && !related.some(([path, text]) => path === x.path && text === x.text.slice(0, 800)))
+        related.push([x.path, x.text.slice(0, 800)])
+      if (related.length === 2) break
+    }
   }
+  if (related.length) b.memory.related = related
 }
 
-// Only compact team answers are indexed automatically. File excerpts remain opt-in.
+// Team summaries use a separate namespace from automatically indexed code.
 export async function saveTeamMemory(e: Env, b: any, summary: string, meter: Meter) {
   if (!e.MEMORY || !b.project || !b.sha || !summary || secretPattern.test(summary + b.task)) return false
   const p = await project(e.DB, b.project)

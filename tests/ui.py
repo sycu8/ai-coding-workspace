@@ -306,7 +306,7 @@ with sync_playwright() as pl:
   assert p.inner_text('#mode')=='Agent'
   # Editing alone does not authorize a PR.
   p.click('#send')
-  p.click('#localEdit')
+  assert not p.locator('#localEdit').is_visible()
   p.wait_for_selector('#thread :text("work 2")')
   select('alpha')
   p.wait_for_selector('#thread :text("work 1")')

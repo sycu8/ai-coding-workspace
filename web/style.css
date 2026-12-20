@@ -398,9 +398,26 @@ textarea {
   background: #dc4c16;
 }
 #model {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   max-width: 132px;
   font-weight: 550;
   padding-left: 5px;
+}
+#model[hidden] {
+  display: none;
+}
+#model svg {
+  color: #d3541b;
+  width: 16px;
+  height: 16px;
+}
+#manualRouting {
+  margin-top: 18px;
+}
+#manualRouting summary {
+  cursor: pointer;
 }
 .note {
   padding: 12px 10px 14px;

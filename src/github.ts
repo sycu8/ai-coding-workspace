@@ -101,7 +101,7 @@ export async function github(body: any, key: string, method: string, guard?: () 
       same: pr.head.repo?.id === meta.id,
     }
   }
-  if (method === 'snapshot') {
+  if (method === 'snapshot' || method === 'indexTree') {
     const meta = await call('')
     if (
       !body.projectId ||
@@ -112,6 +112,16 @@ export async function github(body: any, key: string, method: string, guard?: () 
       throw Error('Repository or branch changed.')
     const commit = await call('/commits/' + encodeURIComponent(base))
     if (!/^[a-f0-9]{40}$/.test(commit.sha)) throw Error('Invalid repository head.')
+    if (method === 'indexTree') {
+      const data = await call('/git/trees/' + commit.sha + '?recursive=1')
+      if (data.truncated) throw Error('GitHub tree truncated')
+      return {
+        sha: commit.sha,
+        files: data.tree
+          .filter((f: any) => f.type === 'blob' && ['100644', '100755'].includes(f.mode))
+          .map(({ path, sha, size }: any) => ({ path, sha, size })),
+      }
+    }
     const subject = String(commit.commit?.message || '')
       .split(/[\n\r]/)[0]
       .slice(0, 120)
@@ -167,6 +177,17 @@ export async function github(body: any, key: string, method: string, guard?: () 
         .filter((f: any) => valid(f.filename) && body.paths.includes(f.filename))
         .map((f: any) => [f.filename, f.status, f.patch?.slice(0, 900)]),
     }
+  }
+  if (method === 'indexFile') {
+    if (!valid(body.path) || !/^([0-9a-f]{40})$/.test(body.blob)) throw Error('Invalid source')
+    const f = await call('/git/blobs/' + body.blob)
+    if (f.sha !== body.blob || f.encoding !== 'base64' || f.size > 50000) throw Error('Source changed')
+    const data = Uint8Array.from(atob(f.content), (c) => c.charCodeAt(0))
+    let text = ''
+    try {
+      text = new TextDecoder('utf8', { fatal: true, ignoreBOM: false }).decode(data)
+    } catch {}
+    return { text }
   }
   if (method === 'file') {
     if (!valid(body.path)) throw Error('Invalid file.')

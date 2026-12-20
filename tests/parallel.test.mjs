@@ -59,3 +59,15 @@ test('Concurrent D1 claims serialize edits, allow parallel reads and enforce bot
     await mf.dispose()
   }
 })
+
+test('Queued Auto infers read and edit tasks separately, with no draft permission', () => {
+  const tasks = assignment('Explain the sidebar\nSửa giao diện', 'auto', ['grok'])
+  assert.deepEqual(
+    tasks.map((t) => [t.model, t.mode]),
+    [
+      ['auto', 'ask'],
+      ['auto', 'edit'],
+    ],
+  )
+  assert.ok(tasks.every((t) => !t.publish && !t.createDraft))
+})

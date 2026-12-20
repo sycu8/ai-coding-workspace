@@ -44,11 +44,11 @@ Each GitHub repository gets its own project. Pick a file and try a focused reque
 
 ![Control Center showing nine project tools](docs/images/control-center.png)
 
-## Workers AI routing
+## Auto routing
 
-**Workers AI** uses local rules to avoid a paid classification request. Ask defaults to Workers AI. In Agent mode with both provider keys saved, **GPT + Grok** uses GPT-6.3 Astra to plan, Grok 4.7 to edit and Gemma to review. Quota errors can hand the task to the other provider before falling back to Workers AI. A manual selection takes priority. Choose **Workers AI** for Gemma planning and review with GLM edits. On a quota error before output starts, GLM or Granite can fall back to Gemma. Select **Auto · All** to make configured external providers available for supported tasks.
+**Auto** is the default for chat, project edits and the parallel task queue. Type the outcome you want. On an uncached request Clef 2 considers the task, recent conversation, project notes, available files and relevant excerpts. It chooses a direct answer, investigation, synthesis, focused edit or planned edit. A generation model writes the response or proposes the patch. Clef 2 chooses once for planning and coding. A focused edit can skip the planning call. All automatic patches still go through review. Routing cannot grant write or merge permissions.
 
-**Adaptive routing** applies to Auto. A local rule handles simple greetings, short translations and definitions on a fresh turn. Clef 2 classifies other tasks when external keys are available. Simple tasks prefer Workers AI. Hard tasks prefer available external models. Planning and coding share one classification. Ranking uses priced project calls for the same task type over the last seven days within the current Vietnam billing month. It requires at least three completed samples per candidate and at least two eligible candidates including the default. It weighs cost, latency and ratings at 50/30/20 for simple tasks and 25/30/45 for hard tasks. Ask latency includes time to first token when available. When Ask has insufficient data, a recent benchmark can break the tie only if each candidate finished all three prompts, answered both deterministic questions correctly and reported costs and first-token times. Otherwise routing keeps the default. Quota failover still applies.
+**Auto → Advanced** lets you select a model or keep generation on Workers AI. Complex requests in Auto may send context to connected external providers. Simple or uncertain tasks stay on Workers AI. When a choice is unavailable, recent cost, latency and ratings inform the fallback. Project savings mode skips routing and uses Gemma with a smaller context window. Cached answers skip inference. Quota failures before output can switch to another eligible provider.
 
 | Task | Default model | USD / million input | USD / million output |
 | --- | --- | ---: | ---: |
@@ -98,7 +98,7 @@ To opt all existing projects into semantic caching once, run the following state
 INSERT OR REPLACE INTO settings(key,value) SELECT 'cacheMode:'||id,'semantic' FROM projects;
 ```
 
-In a GitHub project, use **ok continue** or **tiếp tục** to resume an edit. If the conversation only discussed a change, check the original request in **Run Agent** and select **Edit only** or **Run & draft PR**. A simple **yes** in automatic mode continues the discussion in Ask. Open the source list under a response to check the revision, workspace file names, character counts and incomplete reads. Local changes take precedence over the GitHub snapshot. Automatic retrieval is limited to the current file tree and one level of imports. Only the displayed workspace changes and test results confirm execution.
+In a GitHub project, use **ok continue** or **tiếp tục** to resume an edit. If the conversation only discussed a change, check the original request in **Run Agent** and select **Edit only** or **Run & draft PR**. A simple **yes** in automatic mode continues the discussion in Ask. An explicit edit request runs directly in a connected project. Without a saved test command it stays in the workspace. With automatic drafts enabled, passing checks and a clean starting snapshot, Agent may open a draft. Open the source list under a response to check the revision, workspace file names, character counts and incomplete reads. Local changes take precedence over the GitHub snapshot. Automatic retrieval is limited to the current file tree and one level of imports. Only the displayed workspace changes and test results confirm execution.
 
 Open **Control center → Cache and MCP**. Compression is on by default. Ask can narrow long files around explicit identifiers, marking omitted lines and keeping nearby declarations. Broad requests keep the normal context window. Compression removes repeated prose and duplicate memory entries. Edit requests keep original source windows. The response label reports removed characters, not billed tokens. Disable compression when examining distant dependencies.
 
@@ -207,13 +207,17 @@ Use **Disable** at a recipient or **Revoke** at the source to stop new injection
 
 Open **Memory → Memory timeline** to see changes by Clef 2 and manual edits. Select a version to preview its entries. **Restore version** creates a new version and leaves code, chat history and project instructions unchanged. The last 30 versions per repository include the active version. The starting point is captured on the first write after upgrading. Removed entries remain available in earlier snapshots until they rotate out. Only active entries accompany project prompts.
 
-D1 commits the current memory and timeline together with a version check. If another device updates the memory, reopen it before restoring. Durable Objects continue to run the jobs. This release requires no new binding or schema migration.
+D1 commits the current memory and timeline together with a version check. If another device updates the memory, reopen it before restoring. Durable Objects continue to run the jobs. Memory versioning uses the existing D1 schema.
 
 ## Shared agent memory
 
 The coordinator sends one retrieval request per brief when eligible vectors exist. Specialists reuse a compact D1 history entry and up to two Vectorize matches scoped to the repository and commit. Later waves receive short findings from earlier waves. Successful team runs can embed a short summary using BGE-M3 and keep the last eight summaries per repository. Embedding calls may incur usage charges. Without Vectorize the workspace still uses D1 history.
 
-Use **Project memory → Repository index → Reindex** to include open file excerpts and refresh the snapshot. **Clear index** removes the project vectors and snapshot. D1 project history is separate. A later team run can create a new index.
+### Automatic repository index
+
+With a saved GitHub connection, a private R2 binding named `REPOSITORIES` and a Vectorize binding named `MEMORY`, a single Durable Object rotates through recently synced, active repositories including private ones. The 15-minute sync checks for changes. Each batch reads up to six files at a pinned default-branch commit, reuses unchanged blobs and retires replaced vectors. R2 stores the eligible source files and the manifest. D1 stores the cursor and status. BGE-M3 embeds overlapping source excerpts into separate project namespaces. Project budget savings pause background indexing. The initial pass continues after you close the tab.
+
+See **Memory → Repository index** for the current revision, progress and retries. Indexing covers recognized UTF-8 source files up to 50,000 bytes each. It skips hidden files, dependencies, generated bundles, binary files and suspected credentials. Keep secrets out of repositories. A truncated GitHub tree triggers a retry. Matches must belong to the same project and commit. Unsaved edits take precedence. Auto can load up to two relevant source files into an editing session when space allows. Advanced manual snapshots and team summaries remain separate. Clearing them leaves the automatic index intact.
 
 ## Mobile
 

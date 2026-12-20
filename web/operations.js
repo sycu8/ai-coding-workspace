@@ -1,3 +1,4 @@
+import { intent } from './intent.js'
 function picker(add, parent, title, choices) {
   const select = add(add(parent, 'label', title), 'select')
   for (const [value, text] of choices) select.add(new Option(text, value))
@@ -104,8 +105,15 @@ export function assignment(text, mode, models) {
         }))
       : prompts.map((task) => ({
           task,
-          mode: mode === 'read' ? 'ask' : 'edit',
-          model: mode === 'pair' ? 'pair' : 'workers',
+          mode:
+            mode === 'auto'
+              ? intent(task) === 'edit'
+                ? 'edit'
+                : 'ask'
+              : mode === 'read'
+                ? 'ask'
+                : 'edit',
+          model: mode === 'auto' ? 'auto' : mode === 'pair' ? 'pair' : 'workers',
         }))
   if (tasks.some((x) => x.task.length > 4800))
     throw Error('Keep each task under 4,800 characters including role instructions.')
@@ -250,6 +258,7 @@ export function queue(box, ctx, { add, field, button, panel }) {
   button(card, 'Refresh jobs', refresh)
   if (s.project) {
     const mode = picker(add, card, 'Assignment', [
+      ['auto', 'Auto · Clef 2'],
       ['read', 'Workers AI · Read tasks in parallel'],
       ['orchestrator', 'Agent Orchestrator · Clef 2'],
       ['crew', 'Team coding · Branches + draft PR'],
@@ -281,13 +290,15 @@ export function queue(box, ctx, { add, field, button, panel }) {
         ' · ' +
         Object.keys(s.files).length +
         ' open files. ' +
-        (mode.value === 'orchestrator'
-          ? 'One brief. Shared memory saves short team summaries. Clef 2 selects up to 10 specialists. GPT and Grok may receive code when configured. Workers AI combines findings. API charges may apply.'
-          : mode.value === 'team'
-            ? 'Three independent analyses. Architect uses GPT, developer uses Grok and reviewer uses Workers AI. Missing keys fall back to Workers AI. External API charges may apply.'
-            : mode.value === 'pair'
-              ? 'Uses available provider keys. Each task can incur planning, edit and review costs.'
-              : 'Uses Workers AI. Usage charges may apply.')
+        (mode.value === 'auto'
+          ? 'Clef 2 selects the model and approach. Edits stay as proposals. Connected providers may receive code and incur charges.'
+          : mode.value === 'orchestrator'
+            ? 'One brief. Shared memory saves short team summaries. Clef 2 selects up to 10 specialists. GPT and Grok may receive code when configured. Workers AI combines findings. API charges may apply.'
+            : mode.value === 'team'
+              ? 'Three independent analyses. Architect uses GPT, developer uses Grok and reviewer uses Workers AI. Missing keys fall back to Workers AI. External API charges may apply.'
+              : mode.value === 'pair'
+                ? 'Uses available provider keys. Each task can incur planning, edit and review costs.'
+                : 'Uses Workers AI. Usage charges may apply.')
     }
     mode.onchange()
     button(
@@ -296,7 +307,8 @@ export function queue(box, ctx, { add, field, button, panel }) {
       async () => {
         if (!Object.keys(s.files).length) throw Error('Open project files first.')
         const tasks = assignment(prompt.value, mode.value, models)
-        if (s.archived && tasks[0].mode === 'edit') throw Error('Archived repositories are read-only.')
+        if (s.archived && tasks.some((t) => t.mode === 'edit'))
+          throw Error('Archived repositories are read-only.')
         const snapshot = {
           project: s.project,
           repo: s.repo,

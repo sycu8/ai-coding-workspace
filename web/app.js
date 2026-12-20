@@ -20,6 +20,7 @@ import { fleetDialog } from './fleet'
 import { retrieve } from './repository'
 let projectToken = ''
 import {
+  Sparkles,
   Search,
   Ellipsis,
   LogOut,
@@ -70,6 +71,7 @@ import { marked } from 'marked'
 import sanitize from 'dompurify'
 import { clean, context } from '../src/core'
 const icons = {
+  Sparkles,
   Search,
   Ellipsis,
   LogOut,
@@ -234,28 +236,69 @@ async function api(path, b) {
   return data
 }
 let manualModel = false
+const modelNames = {
+  auto: 'Auto',
+  workers: 'Workers AI',
+  pair: 'GPT + Grok',
+  glm: 'GLM 4.7 Flash',
+  granite: 'Granite Micro',
+  gemma: 'Gemma 4',
+  astra: 'GPT-6.3 Astra',
+  grok: 'Grok 4.7',
+}
+const availableModel = (value) =>
+  value === 'auto' ||
+  (value === 'pair'
+    ? mode === 'edit' && info.models.includes('astra') && info.models.includes('grok')
+    : info.models.includes(value))
 function syncModel() {
   if (publicDemo) return
-  const picker = $('#model'),
-    pair = picker.querySelector('[value="pair"]')
-  const both = info.models.includes('astra') && info.models.includes('grok')
-  pair.hidden = pair.disabled = mode !== 'edit' || !both
-  if (picker.selectedOptions[0]?.disabled) manualModel = false
-  if (!manualModel) {
-    const external = info.models.some((m) => m === 'astra' || m === 'grok')
-    picker.value = mode === 'edit' && external ? (both ? 'pair' : 'auto') : 'workers'
+  const picker = $('#model')
+  if (!manualModel || !availableModel(picker.value)) {
+    picker.value = 'auto'
+    manualModel = false
   }
-  picker.title =
-    picker.value === 'pair'
-      ? 'GPT-6.3 Astra plans · Grok 4.7 edits · Gemma reviews'
-      : picker.selectedOptions[0]?.textContent || ''
-  if (picker.value === 'pair') $('#note').textContent = picker.title
+  picker.innerHTML = (manualModel ? '' : icon('Sparkles')) + modelNames[picker.value]
+  picker.title = manualModel
+    ? 'Manual · ' + modelNames[picker.value]
+    : 'Auto · Clef 2 chooses the model and approach'
 }
-$('#model').addEventListener('change', () => {
-  manualModel = true
-  sidebar()
-  syncModel()
-})
+function modelSettings() {
+  if (busy || reading || publicDemo) return
+  const picker = $('#model')
+  dialog(
+    'Model routing',
+    '<p>Clef 2 uses your request, project memory and available sources to choose a model and approach. Auto can use connected external providers.</p>' +
+      '<button id="resetModel" class="primary">' +
+      (manualModel ? 'Use Auto' : 'Auto · Clef 2 ✓') +
+      '</button>' +
+      '<details id="manualRouting" ' +
+      (manualModel ? 'open' : '') +
+      '><summary>Advanced</summary><label>Model override<select id="modelOverride">' +
+      Object.entries(modelNames)
+        .filter(([value]) => availableModel(value))
+        .map(
+          ([value, name]) =>
+            '<option value="' +
+            value +
+            '" ' +
+            (value === picker.value ? 'selected' : '') +
+            '>' +
+            name +
+            '</option>',
+        )
+        .join('') +
+      '</select></label><p>Choose Workers AI to keep generation on Cloudflare.</p></details>',
+  )
+  function select(value) {
+    manualModel = value !== 'auto'
+    picker.value = value
+    syncModel()
+    popup.close()
+  }
+  $('#resetModel').onclick = () => select('auto')
+  $('#modelOverride').onchange = (e) => select(e.target.value)
+}
 async function status() {
   info = await api('status')
   $('#name').textContent = info.user.split('@')[0]
@@ -265,7 +308,6 @@ async function status() {
     : info.local
       ? 'Local preview'
       : 'Cloudflare Access'
-  all('#model option').forEach((o) => (o.disabled = !info.models.includes(o.value)))
   syncModel()
 }
 const btn = (act, i, title, active = false) =>
@@ -364,8 +406,12 @@ const readOnly = 'Ask · Read-only · No commands run or files changed'
 function evidence(status, sources, missing = []) {
   const files =
     sources?.map(
-      ({ path, chars }) =>
-        path + ' · ' + chars + ' chars' + (state.files[path]?.length > chars ? ' · excerpt' : ''),
+      ({ path, chars, indexed }) =>
+        path +
+        ' · ' +
+        chars +
+        ' chars' +
+        (indexed ? ' · indexed excerpt' : state.files[path]?.length > chars ? ' · excerpt' : ''),
     ) || []
   return { status, revision: state.sha?.slice(0, 8), files, missing }
 }
@@ -1298,12 +1344,13 @@ async function send(choice, selected) {
     task = continuing(task)
       ? continuationTask(prior)
       : ('Next instruction: ' + task + '\n' + continuationTask(prior)).slice(0, 4800)
-    if (!manualModel && prior.model && info.models.includes(prior.model)) $('#model').value = prior.model
   } else if (mode === 'edit' && turn?.goal) task = turn.goal
   const inferredEdit = route === 'edit' && !override && !prior
   if (inferredEdit && !choice) {
-    if (state.project && !state.archived && state.sha && !state.pr) return offerPR(true, turn?.goal)
-    if (!confirm('Run Agent to edit workspace files?')) return
+    if (state.project && !state.archived && state.sha && !state.pr) {
+      if (turn?.goal || manualModel) return offerPR(true, turn?.goal)
+      if (!state.test?.trim() || state.autoPR !== true) choice = 'local'
+    } else if (!confirm('Run Agent to edit workspace files?')) return
   }
   const draft =
     mode === 'edit' &&
@@ -1399,6 +1446,7 @@ async function send(choice, selected) {
       resumeGoal: prior?.goal,
       repair: !!state.repair,
       sourcePaths,
+      autoSources: mode === 'edit' && !manualModel,
       cache: !!state.cache && !turn && !missing?.length,
       semantic: !!state.semantic,
       compact: state.compact !== false,
@@ -1426,11 +1474,20 @@ async function send(choice, selected) {
       } else payload.files = context(state.files, state.focus, task)
       return await ask(payload, started, missing)
     }
-    const { id } = await api('run', payload)
+    const { id, opened } = await api('run', payload)
+    const baseline = JSON.parse(before)
+    for (const [path, code] of Object.entries(opened || {})) {
+      if (Object.hasOwn(baseline, path)) continue
+      baseline[path] = code
+      if (!Object.hasOwn(state.files, path)) {
+        state.files[path] = state.baseFiles[path] = code
+        if (!state.paths.includes(path)) state.paths.push(path)
+      }
+    }
     state.job = {
       id,
       missing,
-      before,
+      before: JSON.stringify(baseline),
       goal: prior?.goal || task,
       model: payload.model,
       draft: draft && (!!publish || choice === 'draft' || !dirtyPaths.length),
@@ -1499,7 +1556,7 @@ async function keys() {
           )
         })
         .join('') +
-      '<button data-act="checkKeys">Check connections</button><div id="connection"></div><p>Keys are encrypted. Agent defaults to GPT-6.3 Astra for planning and Grok 4.7 for edits when both keys are saved. Auto can also send code to external providers. Select Workers AI · Smart for Cloudflare-only routing. A quota error can switch to another configured provider and then Gemma. Verify model access after saving.</p>',
+      '<button data-act="checkKeys">Check connections</button><div id="connection"></div><p>Keys are encrypted. Auto uses Clef 2 to choose an approach and may send code to connected providers. Choose Auto → Advanced → Workers AI for Cloudflare-only generation. A quota error can switch to another configured provider and then Gemma. Verify model access after saving.</p>',
   )
   for (const button of all('#popup [data-key],#popup [data-drop]'))
     button.onclick = async () => {
@@ -1511,7 +1568,7 @@ async function keys() {
       button.disabled = true
       try {
         await api('keys', { model, value })
-        if (value === null && $('#model').value === model) $('#model').value = 'workers'
+        if (value === null && $('#model').value === model) manualModel = false
         if (popup.open && button.isConnected) await keys()
         else await status()
         toast(value === null ? 'Key removed' : 'Key saved')
@@ -2231,7 +2288,7 @@ async function openProject(p, refresh = false) {
     mode = restore ? previous.mode : 'ask'
     override = restore && previous.override
     manualModel = restore && previous.manualModel
-    $('#model').value = restore ? previous.model : 'workers'
+    $('#model').value = restore ? previous.model : 'auto'
     if (restore) {
       logs = previous.logs
       $('#out').textContent = logs
@@ -2316,13 +2373,28 @@ async function memory(latest = '') {
   if (active !== state) return
   dialog(
     'Project Brain · ' + escape(project.repo.split('/').pop()),
-    '<section id="memoryEditor"></section><details id="conventions"><summary>Project instructions</summary><label>Architecture and conventions<textarea id="notes" maxlength="4000" placeholder="Stack, deployment rules and scope…"></textarea></label><p>Notes and relevant history accompany prompts for this project only.</p><div class="row"><button class="primary" data-act="saveNotes">Save</button><button data-act="refreshRepo">Reload repository</button><button data-act="connect">PR settings</button></div></details><details><summary>Repository index</summary><article class="meter"><b>Vectorize memory</b><p id="vectorInfo"></p><p>Store up to 24 open file excerpts and 8 exchanges in D1 and send embeddings to Vectorize.</p><button data-act="indexFiles">Reindex</button><button data-act="forgetIndex">Clear index</button></article></details><p id="err"></p>',
+    '<section id="memoryEditor"></section><details id="conventions"><summary>Project instructions</summary><label>Architecture and conventions<textarea id="notes" maxlength="4000" placeholder="Stack, deployment rules and scope…"></textarea></label><p>Notes and relevant history accompany prompts for this project only.</p><div class="row"><button class="primary" data-act="saveNotes">Save</button><button data-act="refreshRepo">Reload repository</button><button data-act="connect">PR settings</button></div></details><details><summary>Repository index</summary><p id="repoProgress"></p><article id="manualIndex" class="meter"><b>Manual index and team summaries</b><p id="vectorInfo"></p><p>Store up to 24 open file excerpts and 8 exchanges in D1 and send embeddings to Vectorize.</p><button data-act="indexFiles">Reindex</button><button data-act="forgetIndex">Clear index</button></article></details><p id="err"></p>',
   )
   memoryEditor($('#memoryEditor'), api, project, knowledge, events, state.sha, latest, progress, watch, {
     paths: Object.keys(state.files || {}),
     test: state.test,
   })
   $('#notes').value = project.notes
+  const idx = vector?.repository
+  $('#manualIndex').hidden = !!idx && !vector.count
+  $('#repoProgress').textContent = idx
+    ? [
+        'Auto',
+        idx.status,
+        idx.sha?.slice(0, 8),
+        idx.done + ' / ' + idx.total + ' files checked',
+        idx.count + ' chunks',
+        idx.skipped ? idx.skipped + ' excluded' : '',
+        idx.issue,
+      ]
+        .filter(Boolean)
+        .join(' · ')
+    : ''
   $('#vectorInfo').textContent = !vector?.enabled
     ? 'Disconnected'
     : !vector.count
@@ -2343,7 +2415,7 @@ async function changeIndex(clear) {
   if (
     !confirm(
       clear
-        ? 'Delete Vectorize memory for this repo?'
+        ? 'Delete the manual file index and team summaries? The automatic repository index is separate.'
         : 'Replace the index for ' + state.repo + ' with open files and recent history?',
     )
   )
@@ -2441,6 +2513,7 @@ function launch(initial = 'home') {
 }
 const lastAnswer = () => thread().findLast((m) => !m.user)?.text
 const actions = {
+  modelSettings,
   commands: () =>
     commands({ dialog, popup, state, icon, latest: lastAnswer(), mobile: mobile(), publicDemo }),
   changes: () => show('diff'),
@@ -2551,6 +2624,7 @@ const actions = {
     chat()
   },
   new: () => {
+    manualModel = false
     tray?.clear()
     override = false
     if (thread().length) {
@@ -2858,7 +2932,7 @@ if (publicDemo) {
   $('#task').placeholder = 'Try “orange” or “mobile”'
   $('#title').textContent = 'Demo · No AI calls'
   $('#mode').style.display = 'none'
-  $('#model').replaceChildren(new Option('Demo', 'auto'))
+  $('#model').hidden = true
   document.querySelectorAll('[data-act]').forEach((el) => {
     if (
       'researchLibrary autoWeb deepResearch apps keys connect logout projects upload archive usage toolsPanel center term mobileterm'

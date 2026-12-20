@@ -33,6 +33,7 @@ with sync_playwright() as pl:
         if width<=1040:page.click('#mobile [data-act=side]' if width<760 else 'main [data-act=side]')
         page.click('[data-act=center]')
         page.click('[data-section=queue]')
+        assert page.locator('#hub select').first.input_value()=='auto'
         page.locator('#hub select').first.select_option('team')
         page.locator('#hub textarea').first.fill('Improve performance')
         page.get_by_text('Queue tasks',exact=True).click()
