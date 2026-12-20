@@ -1,3 +1,9 @@
+# Orange Code v1.15.0
+
+- Recover project edits after a network interruption, a lost submission response or a closed tab. Status reads reconnect without replaying the model request.
+- Follow a running task on another device, detach without cancelling and restore completed edits on the original commit. Conflicting local edits block restoration.
+- Keep draft creation on the original execution path. Reopening a task never submits another pull request.
+
 # Orange Code v1.14.1
 
 - Fix the Workers request mode for approved PR sync. Reject redirects, preserve existing examples on failure and retry the interrupted projects first.
