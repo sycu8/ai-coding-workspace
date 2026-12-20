@@ -91,7 +91,7 @@ with sync_playwright() as pl:
     p.click('#useResult')
     assert 'Test media output' in p.input_value('#task')
     p.fill('#task','')
-    p.click('#mode')
+    assert not p.locator('#mode').count()
     p.click('[data-act=upload]')
     p.click('[data-act=media]')
     p.set_input_files('#sourceFile',{'name':'test.png','mimeType':'image/png','buffer':p.screenshot()})
@@ -298,12 +298,13 @@ with sync_playwright() as pl:
    r.fulfill(json=dict(state='running') if len(jobs)<2 else dict(state='done',result=dict(summary='work '+i,updated={},model='gemma',contextChars=5)))
   p.route('**/api/run',run)
   p.route('**/api/job',job)
-  p.click('#mode')
+  p.route('**/api/intent',lambda r:r.fulfill(json=dict(mode='edit')))
+  p.fill('#task','Fix README.md')
   p.click('#send')
   p.wait_for_function("!!JSON.parse(sessionStorage.getItem('orange-code-v1')).job")
   select('beta')
   p.fill('#task','edit README.md')
-  assert p.inner_text('#mode')=='Agent'
+  assert p.get_attribute('#composer','data-route')=='edit'
   # Editing alone does not authorize a PR.
   p.click('#send')
   assert not p.locator('#localEdit').is_visible()
@@ -381,7 +382,7 @@ with sync_playwright() as pl:
   assert 'Debian' in p.locator('#out').inner_text()
   if w<760:p.click('#mobile [data-act=chat]')
   p.click('[data-tip="1"]')
-  assert 'Agent' in p.locator('#mode').inner_text()
+  assert p.get_attribute('#composer','data-route')=='edit'
   p.reload()
   assert p.locator('#count').inner_text()=='1'
   if w<=1040:p.click('#mobile [data-act=side]' if w<760 else 'main [data-act=side]')

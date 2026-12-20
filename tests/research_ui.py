@@ -12,7 +12,7 @@ with sync_playwright() as pl:
   p.wait_for_timeout(400)
   for draft,route in [('Phân tích ảnh này','media'),('OCR this receipt','ocr'),('Tìm trên web thông tin','research'),('Deep research Workers','deep')]:
    p.fill('#task',draft)
-   assert p.get_attribute('#mode','data-route')==route
+   assert p.get_attribute('#composer','data-route')==route
    p.click('#send')
    if route in ('media','ocr'):
     assert p.input_value('#goalText')==draft and not p.is_checked('#webToggle')
@@ -23,11 +23,12 @@ with sync_playwright() as pl:
    p.keyboard.press('Escape')
    assert p.input_value('#task')==draft
   p.fill('#task','Fix the broken tests')
-  p.click('#mode')
-  assert p.inner_text('#mode')=='Ask'
+  assert not p.locator('#mode').count()
+  p.fill('#task','Write a prompt to fix tests')
+  assert p.get_attribute('#composer','data-route')=='ask'
   p.fill('#task','')
   p.fill('#task','Lập kế hoạch triển khai')
-  assert p.inner_text('#mode')=='Plan'
+  assert p.get_attribute('#composer','data-route')=='plan'
   p.fill('#task','')
   requests=[]
   saved={}

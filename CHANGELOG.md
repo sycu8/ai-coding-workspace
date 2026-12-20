@@ -1,3 +1,10 @@
+# Orange Code v1.14.0
+
+- Use one Auto composer. Clef 2 checks edit intent, assesses answers and patches, and can trigger one correction.
+- Continue long answers and patches automatically on provider length stops. Preserve incomplete text separately from verified answers.
+- Follow live file reads, edits, test results, repairs, reviews and draft PR creation. Reopen saved steps from Agent tasks.
+- Apply project-specific coding patterns from owner-approved merges. Autonomous Agent still creates drafts only.
+
 # Orange Code v1.13.0
 
 - Start conversations, coding tasks and parallel assignments in Auto. Clef 2 uses the brief, project decisions, history and relevant sources to choose an approach and models. Find manual choices under Auto → Advanced.

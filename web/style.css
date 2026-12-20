@@ -376,9 +376,6 @@ textarea {
   gap: 4px;
   font-size: 13px;
 }
-#mode {
-  background: var(--light);
-}
 #send,
 .primary {
   color: white;
@@ -1728,9 +1725,6 @@ pre {
     min-height: 40px;
     min-width: 40px;
   }
-  #composer #mode {
-    min-width: 0;
-  }
   #composer #model {
     min-width: 0;
     max-width: min(37vw, 145px);
@@ -1858,4 +1852,63 @@ pre {
  #brainTabs #globalViewBtn {grid-row:2;grid-column:1/3}
  #brainTabs #insightsViewBtn {grid-row:1;grid-column:3}
  #brainTabs #agentViewBtn {grid-row:2;grid-column:3}
+}
+
+.execution {
+  margin: 8px 0 12px;
+  white-space: normal;
+  font-size: 13px;
+  line-height: 1.5;
+  color: #50554d;
+}
+.execution summary {
+  cursor: pointer;
+  font-weight: 500;
+}
+.execution ol {
+  list-style: none;
+  margin: 8px 0 0 5px;
+  padding: 0;
+  max-height: 32vh;
+  overflow: auto;
+}
+.execution li {
+  position: relative;
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  border-left: 1px solid var(--line);
+  padding: 3px 0 3px 13px;
+  margin-left: 5px;
+}
+.execution li::before {
+  content: '';
+  position: absolute;
+  left: -4px;
+  top: 10px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #a2aa9c;
+  box-shadow: 0 0 0 3px white;
+}
+.execution li:last-child {
+  border-color: transparent;
+}
+.execution time {
+  font-size: 11px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.execution span {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+#liveSteps li:last-child::before {
+  background: var(--orange);
+  box-shadow: 0 0 0 3px var(--pale);
+}
+#liveSteps li:last-child {
+  color: #262c24;
+  font-weight: 500;
 }

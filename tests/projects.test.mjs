@@ -23,7 +23,7 @@ const result = await build({
       readFileSync('src/index.ts', 'utf8').replace(
         "import { DurableObject } from 'cloudflare:workers'",
         'class DurableObject {}',
-      ) + '\nexport {team,vault}',
+      ) + '\nexport {team,vault,generate}',
     loader: 'ts',
     resolveDir: process.cwd() + '/src',
   },
@@ -32,7 +32,7 @@ const result = await build({
   format: 'esm',
   write: false,
 })
-const { team, vault } = await import(
+const { team, vault, generate } = await import(
   'data:text/javascript;base64,' + Buffer.from(result.outputFiles[0].text).toString('base64')
 )
 test('D1 project memory isolation, rename, file selection, team handoff in both directions', async () => {
@@ -132,7 +132,18 @@ test('D1 project memory isolation, rename, file selection, team handoff in both 
         const r = await team(env, { ...a, model }, async (s) => {
           stages.push(s)
         })
-        assert.deepEqual(stages, ['plan', 'edit', 'review'])
+        assert.deepEqual(stages, [
+          'Choosing approach',
+          'plan',
+          'Read page.js',
+          'Editing · grok',
+          ...(bad === 'grok' ? ['Switching to astra'] : []),
+          'Prepared changes · page.js',
+          'No test configured',
+          ...(model === 'auto' ? ['Checking changes · Clef 2'] : []),
+          'review',
+          'Review passed',
+        ])
         assert.deepEqual(
           calls,
           bad === 'openai'
@@ -317,11 +328,28 @@ test('Auto attempts at most one repair and reviews the combined change', async (
         test: 'node --test',
         files: { 'src.js': 'old' },
         focus: 'src.js',
-        repair: true,
       },
       async (s) => stages.push(s),
     )
-    assert.deepEqual(stages, ['plan', 'edit', 'repair', 'review'])
+    assert.deepEqual(stages, [
+      'Choosing approach',
+      'plan',
+      'Read src.js',
+      'Editing · glm',
+      'Prepared changes · src.js',
+      'Running tests',
+      'Tests failed',
+      'Checking changes · Clef 2',
+      'repair',
+      'Read src.js',
+      'Editing · glm',
+      'Prepared changes · src.js',
+      'Running tests',
+      'Tests passed',
+      'Rechecking changes · Clef 2',
+      'review',
+      'Review passed',
+    ])
     assert.equal(r.updated['src.js'], 'good')
     assert.equal(r.test.exit, 0)
     assert.equal(attempts, 2)
@@ -550,7 +578,7 @@ test('D1 timeline keeps the baseline, rejects stale restores, isolates projects 
   }
 })
 
-test('A focused Auto edit uses one Clef decision, skips planning and retains independent review', async () => {
+test('A focused Auto edit uses Clef for routing and validation, skips planning and retains independent review', async () => {
   const calls = []
   const env = {
     DB: { prepare: () => ({ all: async () => ({ results: [] }) }), batch: async () => {} },
@@ -593,6 +621,92 @@ test('A focused Auto edit uses one Clef decision, skips planning and retains ind
   )
   assert.equal(result.updated['file.ts'], 'right')
   assert.equal(result.approved, true)
-  assert.equal(calls.length, 3)
+  assert.deepEqual(
+    calls.map((m) => (m.includes('clef') ? 'clef' : m.includes('glm') ? 'glm' : 'gemma')),
+    ['clef', 'glm', 'clef', 'gemma'],
+  )
   assert.match(result.route, /Clef 2 · focused/)
+})
+
+test('Auto assembles capped streams, evaluates once per draft and only replaces on a passing revision', async () => {
+  const captured = [],
+    emitted = [],
+    checks = []
+  const env = {
+    DB: { prepare: () => ({ all: async () => ({ results: [] }) }), batch: async () => {} },
+    AI: {
+      run: async (m, q) => {
+        if (q.questions?.decision) {
+          const { output } = JSON.parse(q.state)
+          checks.push(output)
+          return { answers: { decision: { choice: checks.length === 1 ? 'revise' : 'pass' } } }
+        }
+        if (q.questions) return { answers: { level: 'simple', method: 'direct', primary: 'glm' } }
+        captured.push(q.messages)
+        const [text, reason] = [
+          ['Detailed prompt: create the UI', 'length'],
+          ['create the UI with rounded corners.', 'stop'],
+          ['Revised prompt with all details.', 'stop'],
+        ][captured.length - 1]
+        const chunk = {
+          choices: [{ delta: { content: text }, finish_reason: reason }],
+          usage: { prompt_tokens: 4, completion_tokens: 6 },
+        }
+        return new Response('data: ' + JSON.stringify(chunk) + '\n\ndata: [DONE]\n\n').body
+      },
+    },
+  }
+  const r = await generate(
+    env,
+    { mode: 'ask', model: 'auto', task: 'Write a detailed prompt', history: '', files: {} },
+    true,
+  )
+  for (const line of (await r.text()).trim().split('\n')) emitted.push(JSON.parse(line))
+  assert.equal(captured.length, 3)
+  assert.match(captured[1][2].content, /create the UI$/)
+  assert.equal(checks[0], 'Detailed prompt: create the UI with rounded corners.')
+  assert.equal(
+    emitted
+      .filter((x) => x.t)
+      .map((x) => x.t)
+      .join(''),
+    checks[0],
+  )
+  assert.equal(emitted.find((x) => x.replace).replace, checks[1])
+  assert.ok(emitted.at(-1).done)
+  assert.equal(emitted.at(-1).usage.output_tokens, 18)
+  assert.equal(emitted.filter((x) => x.done).length, 1)
+})
+test('Auto revises a rejected patch once and keeps failed rechecks out of draft publication', async () => {
+  const checks = [],
+    attempts = []
+  const env = {
+    DB: { prepare: () => ({ all: async () => ({ results: [] }) }), batch: async () => {} },
+    AI: {
+      run: async (m, q) => {
+        if (q.questions?.decision) {
+          checks.push(q.state)
+          return { answers: { decision: 'revise' } }
+        }
+        if (q.questions) return { answers: { level: 'simple', method: 'focused', editor: 'glm' } }
+        if (q.messages[0].content.startsWith('Review')) return { response: '{"ok":true}' }
+        const before = JSON.parse(q.messages[1].content).files['x.ts']
+        attempts.push(before)
+        return {
+          response: JSON.stringify({
+            summary: 'patched',
+            edits: [{ path: 'x.ts', before, after: before + '!' }],
+          }),
+        }
+      },
+    },
+  }
+  const result = await team(
+    env,
+    { mode: 'edit', model: 'auto', task: 'Fix x.ts', history: '', files: { 'x.ts': 'initial' } },
+    async () => {},
+  )
+  assert.deepEqual(attempts, ['initial', 'initial!'])
+  assert.equal(checks.length, 2)
+  assert.equal(result.approved, false)
 })
