@@ -1,3 +1,4 @@
+import { commits, insights } from './intelligence'
 function element(parent, tag, text, cls) {
   const node = document.createElement(tag)
   node.textContent = text
@@ -6,13 +7,16 @@ function element(parent, tag, text, cls) {
   return node
 }
 
-export function brain(root, api, project, progress, events, openEntry) {
+export function brain(root, api, project, progress, events, openEntry, watch, workspace) {
   const $ = (id) => root.querySelector('#' + id)
   const tabs = [
     ['brainView', 'Overview'],
     ['localView', 'Memory'],
     ['globalView', 'Global Memory'],
+    ['insightsView', 'Insights'],
+    ['agentView', 'Agent'],
   ]
+  const loadInsights = insights(root, api, project, watch, workspace)
   let loading = false,
     library
   function select(id) {
@@ -20,6 +24,7 @@ export function brain(root, api, project, progress, events, openEntry) {
       $(name).hidden = name !== id
       $(name + 'Btn').setAttribute('aria-pressed', String(name === id))
     }
+    if (id === 'insightsView') loadInsights()
     if (id === 'globalView') request({ op: 'list' })
   }
   for (const [id, title] of tabs) {
@@ -56,6 +61,7 @@ export function brain(root, api, project, progress, events, openEntry) {
       element(last, 'small', 'Latest exchange · ' + new Date(events[0].created).toLocaleString())
       element(last, 'div', events[0].task.slice(0, 160))
     }
+    commits(view, project, watch)
     const grid = element(view, 'div', '', 'brainGrid')
     for (const [kind, title, tip] of [
       ['Goal', 'Goals', 'What should this project achieve?'],

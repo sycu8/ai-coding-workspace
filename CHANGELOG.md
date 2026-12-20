@@ -1,3 +1,9 @@
+# Orange Code v1.12.0
+
+- Track observed default-branch commits in Project Brain during scheduled GitHub sync.
+- Inspect memory compression estimates, cache reuse, rated entries and Clef 2 memory costs by project.
+- Enable scoped autonomous review per project. The Agent can propose a single-file fix and open a tested draft on a separate branch. Only the owner decides whether to merge.
+
 # Orange Code v1.11.0
 
 - Open Memory to see Project Brain with goals, architecture, decisions, milestones and the last 24 hours of Agent activity.
