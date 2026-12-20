@@ -59,7 +59,10 @@ test('Worker Access JWT, origin and isolation', async () => {
        }
        if(query.messages?.[1]?.content.includes('Attachment test')){
          const content=JSON.parse(query.messages[1].content)
-         if(content.projectMemory||!Object.values(content.files).includes('DAISY')||!Object.values(content.files).includes('ORCHID'))throw Error('Missing reference or unrelated project memory')
+         if(!Object.values(content.files).includes('DAISY')||!Object.values(content.files).includes('ORCHID'))throw Error('Missing reference')
+         if(content.task==='Attachment test standalone'){
+           if(content.projectMemory)throw Error('Unrelated project memory')
+         }else if(content.projectMemory?.repo!=='sycu8/demo'||!content.projectMemory.notes.includes('Keep tests small')||content.projectMemory.related.length)throw Error('Wrong attachment context')
        }
        if(!headers.Authorization.startsWith(provider==='openai'?'Bearer sk-':'Bearer xai-')) throw Error('missing key')
        if(provider==='openai')return new Response('',{status:429})
@@ -573,17 +576,25 @@ test('Worker Access JWT, origin and isolation', async () => {
     }
     assert.equal((await post('run', { ...attached, mode: 'edit' })).status, 400)
     assert.equal((await post('stream', { ...attached, attachments: [] })).status, 400)
+    const entry = { project: '11', version: '', op: 'save', kind: 'Decision', text: 'Keep tests small' }
+    const stored = await (await post('knowledge', entry)).json()
+    assert.equal(stored.entries[0].text, entry.text)
+    assert.equal((await post('knowledge', entry)).status, 400)
+    assert.deepEqual((await (await post('project', { id: '11' })).json()).knowledge, stored)
+    const standalone = await post('stream', {
+      ...attached,
+      task: 'Attachment test standalone',
+      project: undefined,
+      repo: undefined,
+      sha: undefined,
+    })
+    assert.match(await standalone.text(), /OK/)
     const attachedResult = await post('stream', attached)
     assert.match(await attachedResult.text(), /OK/)
     assert.deepEqual(
       await (await post('project-history', { project: '11', query: 'Attachment test' })).json(),
       [],
     )
-    const entry = { project: '11', version: '', op: 'save', kind: 'Decision', text: 'Keep tests small' }
-    const stored = await (await post('knowledge', entry)).json()
-    assert.equal(stored.entries[0].text, entry.text)
-    assert.equal((await post('knowledge', entry)).status, 400)
-    assert.deepEqual((await (await post('project', { id: '11' })).json()).knowledge, stored)
     const matches = await (
       await post('project-history', { project: '11', query: 'getOrderTotal' })
     ).json()

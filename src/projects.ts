@@ -142,7 +142,6 @@ export async function enrich(db: D1Database, b: any, topic?: (s: string) => stri
     throw Error('Project repository or commit mismatch.')
   if (secretPattern.test(b.task + b.history)) throw Error('Keep keys out of chat.')
   b.scope = 'project:' + p.id
-  if (b.attachments !== undefined) return
   const words = [
     ...new Set<string>(
       String(b.task)

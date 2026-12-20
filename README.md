@@ -149,7 +149,7 @@ Drop files into the composer, paste from the clipboard, or choose **+ → Attach
 
 Requests with attachments use read-only Ask. The app divides 8,000 characters across the files, or 3,600 in savings mode. Longer texts are shortened from the end. For longer document comparisons use Standard or Deep research. Media opens in AI Studio for individual review. Remove media from a mixed batch before sending the text files.
 
-Attachment requests skip repository retrieval, project history writes and response caching. Usage is metered. The original files stay out of the repository and browser session storage. Answers can quote the files and remain in the conversation. To edit code, choose **+ → Import code into workspace** separately.
+When a project is selected, attached-file questions include that project’s instructions, active memory and recent context. For a standalone file question, use a chat outside the project. Attachment requests skip repository file retrieval, vector search, automatic memory capture, project history writes and response caching. Usage is metered. The original files stay out of the repository and browser session storage. Answers can quote the files and remain in the conversation. To edit code, choose **+ → Import code into workspace** separately.
 
 ## Smart Composer
 

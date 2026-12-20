@@ -1729,7 +1729,6 @@ export default {
           references(b.attachments, 8000)
           b.cache = false
           b.semantic = false
-          b.memory = undefined
         }
         if (b.model === 'crew') {
           const repo = await project(e.DB, b.project)
