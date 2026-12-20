@@ -224,24 +224,82 @@ export async function remember(db: D1Database, b: any, answer: string, route: st
     db.prepare('UPDATE projects SET updated=? WHERE id=?').bind(now, b.project),
   ])
 }
-export function chooseFiles(paths: string[], task: string, loaded: string[]) {
-  const words =
-    task
-      .toLowerCase()
-      .match(/[\p{L}\d_.-]{3,}/gu)
-      ?.slice(0, 20) ?? []
-  const ranked = paths
+export function chooseFiles(
+  paths: string[],
+  task: string,
+  loaded: string[],
+  history = '',
+  fallbackFiles = !loaded.length,
+) {
+  const lower = task.toLowerCase()
+  const refs = (text: string) =>
+    new Set(text.toLowerCase().match(/\b[\w@.+-]+(?:\/[\w@.+-]+)*\.[a-z0-9]+\b/g) || [])
+  const current = refs(task),
+    previous = refs(history),
+    recent = refs(history.slice(-2200))
+  const words = new Set(lower.match(/[\p{L}\d_-]{3,}/gu) || [])
+  for (const word of [
+    'the',
+    'and',
+    'for',
+    'this',
+    'that',
+    'from',
+    'with',
+    'files',
+    'file',
+    'change',
+    'fix',
+    'continue',
+    'implementation',
+    'request',
+    'original',
+    'các',
+    'của',
+    'lại',
+    'cho',
+    'thông',
+    'tin',
+  ])
+    words.delete(word)
+  const terms = [...words].slice(0, 40)
+  // Bridge common Vietnamese task descriptions and English filenames.
+  const topic = lower.normalize('NFC')
+  for (const [phrase, keywords] of Object.entries({
+    'ghi bàn': ['scorer', 'goal'],
+    'cầu thủ': ['player'],
+    'giải đấu': ['league', 'tournament'],
+    'đồng bộ': ['sync'],
+    'cập nhật': ['update', 'sync'],
+    'dữ liệu': ['data', 'schema'],
+    'đăng nhập': ['login', 'auth'],
+    'giao diện': ['layout', 'style'],
+    'tìm kiếm': ['search'],
+  }))
+    if (topic.includes(phrase)) terms.push(...keywords)
+  return paths
     .filter((p) => !loaded.includes(p))
-    .map((p) => ({
-      p,
-      n:
-        words.reduce((n, w) => n + (p.toLowerCase().includes(w) ? (w.includes('.') ? 12 : 3) : 0), 0) +
-        (/^(README.md|src\/index.ts|index.html|package.json)$/i.test(p) ? 1 : 0),
-    }))
-  return ranked
-    .filter((r) => r.n > 1 || (!loaded.length && r.n))
-    .sort((a, b) => b.n - a.n)
-    .slice(0, 3)
+    .map((p) => {
+      const path = p.toLowerCase(),
+        base = path.split('/').pop()!
+      const exact = current.has(path)
+        ? 1000
+        : current.has(base)
+          ? 900
+          : recent.has(path) || recent.has(base)
+            ? 750
+            : previous.has(path)
+              ? 600
+              : previous.has(base)
+                ? 500
+                : 0
+      const hits = terms.reduce((n, w) => n + (base.includes(w) ? 8 : path.includes(w) ? 2 : 0), 0)
+      const fallback = /^(README\.md|src\/index\.ts|index\.html|package\.json)$/i.test(p) ? 1 : 0
+      return { p, score: exact + Math.min(hits, 80) + fallback }
+    })
+    .filter((r) => r.score > 1 || (fallbackFiles && r.score))
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 6)
     .map((r) => r.p)
 }
 

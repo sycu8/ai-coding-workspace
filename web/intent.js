@@ -1,3 +1,4 @@
+import { startAgent } from './continuation.js'
 // Only examine the user's lead instruction, never pasted source or reference blocks.
 export function intent(text) {
   const q = text
@@ -10,6 +11,7 @@ export function intent(text) {
     .replaceAll('đ', 'd')
     .replace(/^(?:(?:please|can you|could you|hay|ban hay|giup toi|vui long) +)+/, '')
   if (/^(?:don't|do not|never|khong|dung|explain|how|why|giai thich|tai sao)\b/.test(q)) return 'ask'
+  if (startAgent(text)) return 'edit'
   if (/^(?:ocr|extract text from|trich xuat (?:van ban|chu) tu)\b/.test(q)) return 'ocr'
   if (
     /^(?:analy[sz]e|inspect|read|summari[sz]e|phan tich|doc|xem|tom tat)\b.{0,45}\b(?:image|photo|screenshot|video|reel|anh|hinh)\b/.test(

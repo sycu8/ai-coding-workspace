@@ -1,5 +1,7 @@
 import {
   resumable,
+  projectTurn,
+  joinTurns,
   continuing,
   previousAgent,
   continuationTask,
@@ -15,7 +17,7 @@ import { owner } from '../src/identity'
 import { center } from './center'
 import { studio } from './studio'
 import { fleetDialog } from './fleet'
-import { chooseFiles } from '../src/projects'
+import { retrieve } from './repository'
 let projectToken = ''
 import {
   Search,
@@ -358,6 +360,39 @@ function sidebar() {
 const tips = publicDemo
   ? ['Make the button orange', 'Preview on mobile', 'Reset the sample']
   : ['Explain the project structure', 'Refine the home page', 'Check the mobile layout']
+const readOnly = 'Ask · Read-only · No commands run or files changed'
+function evidence(status, sources, missing = []) {
+  const files =
+    sources?.map(
+      ({ path, chars }) =>
+        path + ' · ' + chars + ' chars' + (state.files[path]?.length > chars ? ' · excerpt' : ''),
+    ) || []
+  return { status, revision: state.sha?.slice(0, 8), files, missing }
+}
+function sourceLabel(report) {
+  if (!report) return ''
+  const { status, revision, files, missing } = report
+  return (
+    '<small>' +
+    escape(status) +
+    '</small>' +
+    (files.length || missing.length
+      ? '<details><summary>' +
+        escape(
+          [
+            revision,
+            files.length + ' source files sent',
+            missing.length ? missing.length + ' unavailable' : '',
+          ]
+            .filter(Boolean)
+            .join(' · '),
+        ) +
+        '</summary><pre>' +
+        escape([...files, ...missing.map((m) => 'Unavailable · ' + m)].join('\n')) +
+        '</pre></details>'
+      : '')
+  )
+}
 function chat() {
   const t = thread(),
     el = $('#thread')
@@ -371,6 +406,7 @@ function chat() {
           (m.user
             ? escape(m.text)
             : '<b>Orange Code</b>' +
+              sourceLabel(m.report) +
               sanitize.sanitize(marked.parse(m.text), {
                 ALLOWED_TAGS: [
                   'p',
@@ -712,7 +748,7 @@ async function agentTasks() {
   }
   await refresh()
 }
-function offerPR(runAgent = false) {
+function offerPR(runAgent = false, goal) {
   const active = state
   const files = Object.keys(diff())
   const title = runAgent ? 'Run Agent' : files.length ? 'Create draft PR' : 'Pull request settings'
@@ -723,6 +759,7 @@ function offerPR(runAgent = false) {
       ' · ' +
       escape(state.base) +
       '</p>' +
+      (goal ? '<p>Continue from chat · ' + escape(goal.slice(0, 300)) + '</p>' : '') +
       (files.length
         ? '<details><summary>' +
           files.length +
@@ -952,6 +989,9 @@ async function poll() {
       if (r.state === 'done') {
         applying = true
         const d = r.result
+        const count = Object.keys(d.updated).length
+        if (count && JSON.stringify(state.files) !== state.job.before)
+          throw Error('Files changed during the run. Patch skipped.')
         const last = thread().findLast((m) => m.user)
         const paths = Object.keys({ ...d.carried, ...d.updated })
         if (last && state.project && state.job.goal)
@@ -969,6 +1009,16 @@ async function poll() {
           }
         thread().push({
           text: d.summary,
+          report: state.project
+            ? evidence(
+                'Agent · ' +
+                  count +
+                  ' workspace files changed · ' +
+                  (d.test ? (d.test.exit === 0 ? 'Tests passed' : 'Tests failed') : 'No tests ran'),
+                d.sources,
+                state.job.missing,
+              )
+            : undefined,
           meta: [
             d.model,
             d.route,
@@ -978,9 +1028,7 @@ async function poll() {
             .filter(Boolean)
             .join(' · '),
         })
-        if (Object.keys(d.updated).length) {
-          if (JSON.stringify(state.files) !== state.job.before)
-            throw Error('Files changed during the run. Patch skipped.')
+        if (count) {
           Object.assign(state.files, d.updated)
           save()
           desk('diff')
@@ -1035,7 +1083,9 @@ async function workspaceDigest(files) {
   const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(files)))
   return Array.from(new Uint8Array(hash), (n) => n.toString(16).padStart(2, '0')).join('')
 }
-async function ask(body, start) {
+async function ask(body, start, missing) {
+  let sources,
+    replay = false
   controller = new AbortController()
   let answer = '',
     first,
@@ -1054,6 +1104,11 @@ async function ask(body, start) {
     const el = $('#thread .bubble:last-child')
     el.style.whiteSpace = 'pre-wrap'
     el.textContent = ''
+    if (body.project) {
+      const note = document.createElement('small')
+      note.textContent = readOnly
+      el.append(note)
+    }
     const output = document.createTextNode('')
     el.append(output)
     for (;;) {
@@ -1065,7 +1120,11 @@ async function ask(body, start) {
       for (const line of lines) {
         const d = JSON.parse(line)
         if (d.t) chunk += d.t
-        if (d.done) model = d.route || d.model
+        if (d.done) {
+          model = d.route || d.model
+          sources = d.sources
+          replay = d.model === 'cache'
+        }
       }
       if (chunk) {
         first ??= Math.round(performance.now() - start)
@@ -1080,6 +1139,18 @@ async function ask(body, start) {
     if (body.attachments) tray.clear()
     thread().push({
       text: answer,
+      report: body.project
+        ? evidence(
+            readOnly +
+              (replay
+                ? ' · Cached answer'
+                : sources?.length === 0 && !body.attachments
+                  ? ' · No workspace code sent'
+                  : ''),
+            sources,
+            missing,
+          )
+        : undefined,
       meta:
         model +
         ' · first token ' +
@@ -1090,6 +1161,7 @@ async function ask(body, start) {
     })
   } catch (e) {
     thread().push({
+      report: body.project ? evidence(readOnly, undefined, missing) : undefined,
       text: answer + (answer ? '\n\n' : '') + (controller.signal.aborted ? 'Stopped.' : e.message),
     })
   } finally {
@@ -1099,15 +1171,27 @@ async function ask(body, start) {
     chat()
   }
 }
+function resumeTarget(draft, turn) {
+  if (!continuing(draft) || state.archived) return
+  const direct = previousAgent(state)
+  if (direct) return direct
+  if (turn?.goal) return
+  return resumable(state)
+}
 function routeDraft() {
   if (publicDemo) return 'ask'
   const draft = $('#task').value
+  const turn = projectTurn(state, draft)
   const route =
     !busy && tray?.list().length
       ? 'ask'
       : override || busy
         ? mode
-        : continuing(draft) && resumable(state)
+        : resumeTarget(draft, turn) ||
+            (continuing(draft) &&
+              !state.archived &&
+              turn?.goal &&
+              (turn.requested || intent(turn.goal) === 'edit'))
           ? 'edit'
           : intent(draft)
   if (!busy) mode = route === 'edit' ? 'edit' : 'ask'
@@ -1187,7 +1271,8 @@ async function send(choice, selected) {
   if (route === 'media' || route === 'ocr') return media()
   if (route === 'plan')
     task = 'Provide a read-only implementation plan with steps, risks and validation.\n' + task
-  let prior = selected || (route === 'edit' && continuing(task) ? resumable(state) : undefined)
+  const turn = !pending.length && !selected ? projectTurn(state, task) : undefined
+  let prior = selected || (route === 'edit' ? resumeTarget(task, turn) : undefined)
   if (
     prior &&
     !selected &&
@@ -1214,10 +1299,10 @@ async function send(choice, selected) {
       ? continuationTask(prior)
       : ('Next instruction: ' + task + '\n' + continuationTask(prior)).slice(0, 4800)
     if (!manualModel && prior.model && info.models.includes(prior.model)) $('#model').value = prior.model
-  }
+  } else if (mode === 'edit' && turn?.goal) task = turn.goal
   const inferredEdit = route === 'edit' && !override && !prior
   if (inferredEdit && !choice) {
-    if (state.project && !state.archived && state.sha && !state.pr) return offerPR(true)
+    if (state.project && !state.archived && state.sha && !state.pr) return offerPR(true, turn?.goal)
     if (!confirm('Run Agent to edit workspace files?')) return
   }
   const draft =
@@ -1250,12 +1335,14 @@ async function send(choice, selected) {
   }
   const history = prior
     ? continuationHistory(prior)
-    : thread()
+    : turn?.history ||
+      thread()
         .slice(-4)
         .map((m) => m.text)
         .join('\n')
         .slice(-2100)
-  thread().push({ user: true, text: shown })
+  if (turn?.preceding) thread().push(...turn.preceding)
+  thread().push({ user: true, text: shown, revision: state.sha })
   busy = true
   $('#task').value = ''
   $('#task').style.height = ''
@@ -1269,21 +1356,23 @@ async function send(choice, selected) {
         state.repo = row.repo
       }
     }
+    let sourcePaths, missing
     if (!attachments && state.project && state.sha) {
-      let extra = chooseFiles(state.paths, task, Object.keys(state.files))
-      if (mode === 'edit' && !extra.length && !Object.keys(state.files).length)
-        extra = state.paths.filter((p) => /\.(tsx?|jsx?|py|vue|html|css|md)$/i.test(p)).slice(0, 3)
-      const more = await Promise.all(
-        extra.map(async (path) => [
-          path,
-          (await api('github', { method: 'file', path, repo: state.repo, sha: state.sha })).text,
-        ]),
+      const active = state
+      const selection = await retrieve(
+        active,
+        prior?.goal || turn?.goal || task,
+        prior ? continuationHistory(prior) : turn?.hints || '',
+        prior?.paths || [],
+        async (path, repo, sha) => (await api('github', { method: 'file', path, repo, sha })).text,
       )
-      for (const [p, v] of more)
-        if (!Object.hasOwn(state.files, p)) {
-          clean({ ...state.files, [p]: v })
-          state.files[p] = state.baseFiles[p] = v
-        }
+      if (active !== state) throw Error('Project switched. Send again.')
+      for (const [p, v] of Object.entries(selection.files))
+        if (!Object.hasOwn(state.files, p)) state.files[p] = state.baseFiles[p] = v
+      sourcePaths = selection.sourcePaths
+      missing = selection.missing
+      if (missing.length && ((mode === 'edit' && selection.blocked) || !sourcePaths.length))
+        throw Error('Could not load source files. ' + missing.join(' · '))
     }
     if (state.project && mode === 'edit' && (state.archived || !Object.keys(state.files).length))
       throw Error('Open files in a non-archived repo first.')
@@ -1309,11 +1398,14 @@ async function send(choice, selected) {
       parentId: prior?.parentId,
       resumeGoal: prior?.goal,
       repair: !!state.repair,
-      cache: !!state.cache,
+      sourcePaths,
+      cache: !!state.cache && !turn && !missing?.length,
       semantic: !!state.semantic,
       compact: state.compact !== false,
       workspaceDigest:
-        !attachments && state.cache && mode === 'ask' ? await workspaceDigest(state.files) : undefined,
+        !attachments && !turn && state.cache && mode === 'ask'
+          ? await workspaceDigest(state.files)
+          : undefined,
       scope: state.name,
       project: state.project,
       repo: state.repo,
@@ -1329,12 +1421,15 @@ async function send(choice, selected) {
     if (mode === 'ask') {
       if (attachments) {
         Object.assign(payload, { attachments, files: {}, focus: '', cache: false, semantic: false })
+      } else if (sourcePaths?.length) {
+        payload.files = Object.fromEntries(sourcePaths.map((p) => [p, state.files[p]]))
       } else payload.files = context(state.files, state.focus, task)
-      return await ask(payload, started)
+      return await ask(payload, started, missing)
     }
     const { id } = await api('run', payload)
     state.job = {
       id,
+      missing,
       before,
       goal: prior?.goal || task,
       model: payload.model,
@@ -2093,20 +2188,23 @@ async function openProject(p, refresh = false) {
         state = previous.state
         $('#task').value = previous.draft
       } else {
-        const threads = events
-          .slice(0, 10)
-          .reverse()
-          .map((x) => [
-            {
-              user: true,
-              text: x.task,
-              agent:
-                x.sha === data?.sha && x.resumable
-                  ? { goal: x.task, id: x.id, legacy: true, project: p.id, sha: x.sha }
-                  : undefined,
-            },
-            { text: x.answer, meta: x.route + ' · ' + x.sha.slice(0, 7) },
-          ])
+        const threads = joinTurns(
+          events
+            .slice(0, 10)
+            .reverse()
+            .map((x) => [
+              {
+                user: true,
+                text: x.task,
+                revision: x.sha,
+                agent:
+                  x.sha === data?.sha && x.resumable
+                    ? { goal: x.task, id: x.id, legacy: true, project: p.id, sha: x.sha }
+                    : undefined,
+              },
+              { text: x.answer, meta: x.route + ' · ' + x.sha.slice(0, 7) },
+            ]),
+        )
         state = {
           openedAt: Date.now(),
           repo: project.repo,
@@ -2118,7 +2216,7 @@ async function openProject(p, refresh = false) {
           paths: [],
           files: {},
           baseFiles: {},
-          recentEdit: threads.findLast((t) => t[0].agent)?.[0].agent,
+          recentEdit: threads.flat().findLast((m) => m.agent)?.agent,
           threads: [...threads, []],
           current: threads.length,
           focus: '',

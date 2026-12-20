@@ -38,27 +38,49 @@ export function clean(files: Files) {
   if (JSON.stringify(files).length > 320000) throw Error('Choose fewer files.')
   return files
 }
-export function context(files: Files, focus: string, task: string, limit = 9500) {
+export function context(
+  files: Files,
+  focus: string,
+  task: string,
+  limit = 9500,
+  preferred: string[] = [],
+) {
   const words = [...new Set(task.toLowerCase().match(/[\p{L}\d_.-]{3,}/gu) || [])].slice(0, 24)
   const ranked = Object.keys(files).map((path) => {
     const name = path.toLowerCase(),
       body = files[path].toLowerCase()
     const score =
+      (preferred.includes(path) ? 500 - 30 * preferred.indexOf(path) : 0) +
       Number(path === focus) * 20 +
       words.reduce((n, w) => n + (name.includes(w) ? 5 : body.includes(w) ? 1 : 0), 0)
     return { path, score }
   })
   const chosen: Files = Object.create(null)
-  for (const { path: p } of ranked.sort((a, b) => b.score - a.score)) {
-    if (limit < 100) break
-    let data = files[p],
-      start = 0
-    if (data.length > limit) {
-      let at = words.map((w) => data.toLowerCase().indexOf(w)).find((i) => i >= 0) ?? 0
-      start = Math.max(0, at - Math.floor(limit / 3))
+  const top = ranked.sort((a, b) => b.score - a.score)
+  // Share the window across targeted files, redistributing unused space from short files.
+  const count = Math.min(preferred.length, Math.floor(limit / 350), 10)
+  const shares = new Map<string, number>()
+  let remaining = limit
+  for (const [i, { path }] of top
+    .slice(0, Math.max(0, count))
+    .sort((a, b) => files[a.path].length - files[b.path].length)
+    .entries()) {
+    const size = Math.min(files[path].length, Math.floor(remaining / (count - i)))
+    shares.set(path, size)
+    remaining -= size
+  }
+  for (const { path: p } of top) {
+    if (limit < 100 && !shares.has(p)) break
+    const data = files[p],
+      size = shares.get(p) ?? limit
+    let start = 0
+    if (data.length > size) {
+      const body = data.toLowerCase()
+      const at = words.map((w) => body.indexOf(w)).find((i) => i >= 0) ?? 0
+      start = Math.min(data.length - size, Math.max(0, at - Math.floor(size / 3)))
     }
-    chosen[p] = data.slice(start, start + limit)
-    limit -= chosen[p].length + p.length
+    chosen[p] = data.slice(start, start + size)
+    limit -= chosen[p].length
   }
   return chosen
 }

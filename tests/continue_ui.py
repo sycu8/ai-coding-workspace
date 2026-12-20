@@ -17,7 +17,9 @@ with sync_playwright() as pw:
    data=r.request.post_data_json if r.request.method=='POST' else {}
    if path=='agents':return r.fulfill(json=dict(ok=True,tasks=[]))
    if path=='status':return r.fulfill(json=dict(local=True,github=True,user='example',models=['workers']))
-   if path=='stream':asks.append(data)
+   if path=='stream':
+    asks.append(data)
+    return r.fulfill(content_type='application/x-ndjson',body=json.dumps(dict(t='Review Badge.tsx and Forecast.tsx'))+'\n'+json.dumps(dict(done=True,model='glm',sources=[dict(path=p,chars=len(data['files'][p])) for p in data['sourcePaths']]))+'\n')
    if path=='github':
     if data['method']=='file':return r.fulfill(json={'text':'original'})
     if data['method']=='pr':
@@ -102,5 +104,32 @@ with sync_playwright() as pw:
   assert runs[-1]['parentId']=='cloud-run' and runs[-1]['test']=='npm test' and runs[-1]['publish']
   assert 'Improve the mobile menu too' in runs[-1]['task'] and runs[-1]['files']['app.tsx']=='from mobile'
   second.close()
+  # Replay a pre-upgrade Ask conversation. A yes alone must never start a job.
+  third=b.new_page(viewport={'width':width,'height':820})
+  third.set_default_timeout(6000)
+  history=[dict(user=True,text=goal),dict(text='Inspect Badge.tsx and Forecast.tsx'+' '*3500),dict(user=True,text='ok tạo agent để thực hiện đi\npull repo để làm tiếp'),dict(text='Confirm?')]
+  fixture=dict(initial,threads=[history],paths=['app.tsx','src/Badge.tsx','src/Forecast.tsx'],cache=True,recentEdit=dict(sha=initial['sha'],project='8',goal='unrelated earlier edit'))
+  third.add_init_script("sessionStorage.setItem('orange-code-v1',"+json.dumps(json.dumps(fixture))+")")
+  third.route('**/api/**',api)
+  third.goto('http://127.0.0.1:4118')
+  third.wait_for_selector('#context [data-act=pr]')
+  third.fill('#task','yes')
+  assert third.inner_text('#mode')=='Ask'
+  third.click('#send')
+  third.wait_for_selector('#thread details summary')
+  assert 'Read-only' in third.inner_text('#thread') and not asks[-1]['cache']
+  assert goal in asks[-1]['history'] and len(runs)==6 and len(prs)==1
+  assert set(asks[-1]['files'])=={'src/Badge.tsx','src/Forecast.tsx'}
+  third.fill('#task','ok continue')
+  assert third.inner_text('#mode')=='Agent'
+  third.click('#send')
+  third.wait_for_selector('#localEdit')
+  assert goal.splitlines()[0] in third.inner_text('#popup') and len(runs)==6
+  third.click('#localEdit')
+  third.wait_for_selector('#thread :text("Pass 7")')
+  assert runs[-1]['task']==goal and not runs[-1]['publish'] and len(prs)==1
+  assert 'src/Forecast.tsx' in runs[-1]['sourcePaths']
+  assert 'workspace files changed' in third.inner_text('#thread')
+  third.close()
   print(width,'PASS')
  b.close()
