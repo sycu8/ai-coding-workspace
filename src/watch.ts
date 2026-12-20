@@ -237,6 +237,7 @@ export async function autonomousRun(
   test: (files: Files, cmd: string) => Promise<any>,
   token: () => Promise<string>,
   step?: (label: string) => Promise<void>,
+  preview?: (edit: any) => Promise<boolean>,
 ) {
   const gate = async () => {
     const cfg = readPolicy(await load(db, policyKey(b.project)))
@@ -317,6 +318,15 @@ export async function autonomousRun(
   ) {
     result.summary += '\nNo eligible single-file patch.'
     return result
+  }
+  if (preview) {
+    await gate()
+    if (!(await preview(edit))) {
+      result.summary += '\nBrowser Preview did not pass. No draft created.'
+      return result
+    }
+    if (edit.previewRepaired) result.summary += '\nLayout repaired and checked.'
+    result.preview = edit.preview
   }
   const patch = JSON.stringify(edit.edits)
   if (!edit.edits?.length || !patch || patch.length > 16000) {

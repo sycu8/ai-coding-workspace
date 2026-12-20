@@ -46,6 +46,10 @@ The first authenticated request initializes the bound D1 tables from [schema.sql
 - **Private repos** require a separate fine-grained token limited to selected repositories. Start with read access to contents and metadata. Add write permissions only if draft PRs are needed. Remove the saved credential before switching to OAuth. Revoke the app in GitHub to invalidate a grant.
 - **Workers AI** can run without OpenAI or xAI keys. Configure those separately in API keys if needed. The chat subscription and the API account may be billed separately.
 
+## Browser Preview
+
+The private build includes a Browser Run binding named `BROWSER`. For existing deployments managed outside the project config, add a binding of type `browser` with the same name. The public demo does not require it. UI drafts need four successful viewport checks. Preview sends the candidate HTML and inline assets to Browser Run. Use a disposable sample to verify layout repair before enabling automated drafts.
+
 ## Optional services
 
 Add a 1024-dimensional cosine Vectorize index as `MEMORY` for semantic search. To enable automatic indexing, also bind a dedicated private R2 bucket as `REPOSITORIES`. Keep public access disabled. The saved GitHub connection must have read access to the active repositories, including private ones. The scheduled sync starts background processing. This stores eligible code in R2, sends excerpts to Workers AI for embedding and can incur charges. Remove the binding to stop automatic indexing. Removing the binding does not delete stored data. For child site publishing configure `ZONE_ID` as a secret in the private Worker env and use your own zone. Enable a `*/15 * * * *` trigger only after checking schedules and repository scope. For a cost-controlled pilot, keep scheduled AI reviews disabled. The historical [stage script](tools/stage.mjs) is for an existing reference environment and is not part of setup.

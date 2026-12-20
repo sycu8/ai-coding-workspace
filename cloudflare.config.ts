@@ -45,6 +45,7 @@ export default defineConfig(
             ),
             DB: bindings.d1(),
             AI: bindings.ai(),
+            BROWSER: bindings.browser(),
           },
         },
         containers: [runner],

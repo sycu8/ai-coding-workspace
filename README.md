@@ -122,6 +122,18 @@ Filter by repository and choose monthly totals or daily bars for a selected mont
 
 ## Parallel agents
 
+For a complex project edit, **Auto** lets Clef 2 select up to ten independent file assignments. Each specialist receives one editable file, the same project memory and a shared plan. The coordinator reserves available execution slots, combines exact patches in assignment order, then runs configured tests and review on the combined result. A failed specialist stops the patch. Simple changes, coupled work, uncertain assignments and budget savings use the single-editor path. The Activity timeline shows each group of files.
+
+## Browser Preview
+
+For UI edits, open an HTML entry and its local dependencies. Orange Code tries to load the entry and up to six referenced assets from the selected revision. Static HTML supports local scripts and CSS. Module-based projects need a root `index.html` and a successful single-file Vite build in the sandbox.
+
+Browser Run measures the candidate page at 320, 390, 820 and 1440 px. The Activity timeline reports empty pages, horizontal overflow, clipped or overlapping controls and script errors. The preview uses an isolated frame with external requests blocked. It checks initial layout and cannot verify authenticated flows, external services or visual fidelity.
+
+The Agent may attempt one layout repair in UI files it already changed, then repeat all viewport checks and configured tests. Turn off repairs to keep the original patch. A missing browser binding, an incomplete preview or remaining layout problems block the UI draft. Manual draft requests recheck the current files without automatic repair. Browser Run time and model calls can incur charges.
+
+### Queue modes
+
 Open a repository, load the relevant files and choose **Control center → Queue**.
 
 - **Read tasks** accepts up to ten independent prompts, one per line. Workers AI processes the submitted snapshots.

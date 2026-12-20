@@ -44,7 +44,7 @@ export function graph(paths, files) {
 }
 
 // Limit automatic reads to known files in the selected project revision.
-export async function retrieve(s, task, hints, changed, read) {
+export async function retrieve(s, task, hints, changed, read, preview = false) {
   const known = s.paths.filter(valid)
   const files = { ...s.files },
     missing = []
@@ -67,6 +67,36 @@ export async function retrieve(s, task, hints, changed, read) {
     }
   }
   await load(primary)
+  if (
+    preview &&
+    primary.some(
+      (p) => /\.(?:html?|[jt]sx|css|vue|svelte)$/i.test(p) || /^(?:web|frontend|ui)\//.test(p),
+    )
+  ) {
+    const entries = known.filter((p) => /\.html?$/i.test(p))
+    const entry =
+      primary.find((p) => entries.includes(p)) ||
+      (entries.includes('index.html') ? 'index.html' : entries.length === 1 ? entries[0] : null)
+    if (entry) {
+      await load([entry])
+      const assets = []
+      for (const [, ref] of (files[entry] || '').matchAll(
+        /<(?:link|script)\b[^>]*?\b(?:href|src)\s*=\s*["']([^"']+)["']/gi,
+      )) {
+        try {
+          const url = new URL(ref, new URL(entry, 'https://preview.invalid/'))
+          const path = decodeURIComponent(url.pathname.slice(1))
+          if (
+            url.origin === 'https://preview.invalid' &&
+            /\.(?:css|[cm]?[jt]sx?)$/i.test(path) &&
+            known.includes(path)
+          )
+            assets.push(path)
+        } catch {}
+      }
+      await load([...new Set(assets)].slice(0, 6))
+    }
+  }
   const roots = primary.filter((p) => Object.hasOwn(files, p))
   const { edges } = graph(known, Object.fromEntries(roots.map((p) => [p, files[p]])))
   const imports = [...new Set(edges.map(([, p]) => p))]
