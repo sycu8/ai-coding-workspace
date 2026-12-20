@@ -581,6 +581,25 @@ test('Worker Access JWT, origin and isolation', async () => {
     }
     assert.equal((await post('run', { ...attached, mode: 'edit' })).status, 400)
     assert.equal((await post('stream', { ...attached, attachments: [] })).status, 400)
+    const selection = {
+      ...attached,
+      model: 'grok',
+      task: 'ok continue',
+      history: 'Explain both files',
+      cache: false,
+      attachments: undefined,
+      files: { 'view.ts': 'x'.repeat(22000), 'lib.ts': 'helper' },
+      sourcePaths: ['view.ts', 'lib.ts'],
+    }
+    for (const sourcePaths of [['missing.ts'], ['lib.ts', 'lib.ts'], 'lib.ts'])
+      assert.equal((await post('stream', { ...selection, sourcePaths })).status, 400)
+    const evidence = await post('stream', selection)
+    assert.equal(evidence.status, 200)
+    const receipt = JSON.parse((await evidence.text()).trim().split('\n').at(-1))
+    assert.deepEqual(receipt.sources, [
+      { path: 'view.ts', chars: 16494 },
+      { path: 'lib.ts', chars: 6 },
+    ])
     const entry = { project: '11', version: '', op: 'save', kind: 'Decision', text: 'Keep tests small' }
     const stored = await (await post('knowledge', entry)).json()
     assert.equal(stored.entries[0].text, entry.text)

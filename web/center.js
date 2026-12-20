@@ -1,40 +1,6 @@
 import { readDocuments, openResearch } from './research'
 import { cacheReport, queue, trends } from './operations.js'
-export function graph(paths, files) {
-  const known = new Set(paths),
-    edges = [],
-    externals = new Set(),
-    folders = new Map()
-  for (const p of paths) {
-    const dir = p.includes('/') ? p.split('/')[0] : '/'
-    folders.set(dir, (folders.get(dir) || 0) + 1)
-  }
-  for (const [file, text] of Object.entries(files)) {
-    if (!/\.(?:[cm]?[jt]sx?|vue|py|css)$/.test(file)) continue
-    const imports = [
-      ...text.matchAll(
-        /(?:\bfrom\s*|\bimport\s*(?:\(\s*)?|\brequire\s*\(\s*|@import\s*)['"]([^'"]+)['"]/g,
-      ),
-    ].map((r) => r[1])
-    if (file.endsWith('.py'))
-      for (const m of text.matchAll(/^\s*(?:from|import)\s+([\w.]+)/gm))
-        imports.push(m[1].replaceAll('.', '/'))
-    for (const target of new Set(imports)) {
-      const parts = target.startsWith('.') ? file.split('/').slice(0, -1) : []
-      for (const name of target.split('/')) {
-        if (name === '..') parts.pop()
-        else if (name && name !== '.') parts.push(name)
-      }
-      const path = parts.join('/')
-      const dest = ['', '.js', '.mjs', '.ts', '.jsx', '.tsx', '/index.ts', '/index.js', '.py']
-        .map((x) => path + x)
-        .find((x) => known.has(x))
-      if (dest) edges.push([file, dest])
-      else externals.add(target)
-    }
-  }
-  return { edges, externals: [...externals], folders: [...folders] }
-}
+import { graph } from './repository.js'
 const fmt = (t) => (t ? new Date(t).toLocaleString('en-US') : '—')
 const usd = (v) => (v == null ? '—' : '$' + Number(v).toFixed(5))
 export function center(ctx, initial = 'home') {

@@ -1,3 +1,9 @@
+# Orange Code v1.12.1
+
+- Keep the original task when starting Agent from a project conversation or continuing in English or Vietnamese. A plain “yes” stays read-only.
+- Resolve files mentioned in earlier turns at the selected revision, follow local imports and share the context window across sources.
+- Inspect the files and excerpt sizes sent to the model, failed reads, actual workspace changes and test status. Agent-created pull requests remain drafts.
+
 # Orange Code v1.12.0
 
 - Track observed default-branch commits in Project Brain during scheduled GitHub sync.
