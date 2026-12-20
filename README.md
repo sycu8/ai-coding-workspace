@@ -134,7 +134,17 @@ Browser Run measures the candidate page at 320, 390, 820 and 1440 px. The Activi
 - Check that an inactive tab shows its panel or a disclosure button toggles the associated panel. These checks require matching ARIA state and visibility.
 - Replay the chosen steps by control type and position. Widths with a different layout can fall back to basic checks. Activity shows which widths exercised the plan. A repair must retain coverage and pass the same steps.
 
-Savings mode, an unavailable or uncertain planner, or no supported controls use basic checks. These try an empty search field and a native toggle when present. Missing browser measurements still block a draft. Discovery adds at most one browser call and one Clef decision per preview, including any automatic repair. Use a saved flow for exact element IDs, repeated controls or journeys specific to your project. Saved flows skip discovery and take priority across devices.
+Savings mode or no supported controls use basic checks. If planning fails or is uncertain, the preview replays applicable regression checks or uses basic checks. These try an empty search field and a native toggle when present. Missing browser measurements still block a draft. Discovery adds at most one browser call and one Clef decision per page, including any automatic repair. Use a saved flow for exact element IDs, repeated controls or journeys specific to your project. Saved flows take priority on the entry page across devices. Other pages plan their own checks.
+
+### Linked pages and project regressions
+
+Browser Preview checks up to three HTML pages in sequence, each in a fresh isolated frame at all four widths. Changed entries come first. If space permits, a recently failing page from the same project can take one slot. The preview follows local HTML links to fill remaining slots, avoids cycles and checks up to 100 links per page. More than three changed HTML entries block a draft.
+
+With a connected GitHub credential the Worker can resolve up to eight additional HTML, stylesheet or script files from the exact commit. Open files override those copies. Autonomous Agent stays within its configured files. A missing explicit HTML destination in a complete tree or a missing static anchor blocks a draft. Activity lists each page and its link counts. External URLs, unresolved dynamic routes, unknown files without a tree and uncertain script-created anchors remain unverified. Each page starts fresh. The check does not carry login or interaction state between pages.
+
+Project memory uses D1 to retain the latest failure categories, viewport widths and up to two control types for each of 12 pages. Only records from the last 90 days for the same project and repository are eligible. It stores no page text, form values, selectors or URL parameters. Clef 2 gets priority control types when available. Saved steps still win on the entry page. Activity reports missing controls. A repaired patch must cover the same pages and exercised widths.
+
+### Saved browser flows
 
 In **Pull request settings → Browser flow**, save up to eight steps per project, one action and one unique element ID per line. For example, use these steps for a local filter that reveals a results panel.
 

@@ -812,7 +812,7 @@ test('Auto combines two independent edits, repairs a narrow layout and reruns te
   assert.deepEqual(tests, ['button{width:800px}', 'button{width:100%}'])
   assert.deepEqual(sizes, [320, 390, 820, 1440, 320, 390, 820, 1440])
   assert.ok(steps.indexOf('Retesting repaired UI') < steps.indexOf('review'))
-  assert.ok(steps.includes('Browser flow · steps passed by width · 2 / 2 / 2 / 2'))
+  assert.ok(steps.includes('index.html · Browser flow · steps passed by width · 2 / 2 / 2 / 2'))
   assert.equal(result.previewRepaired, true)
   assert.equal(result.updated['main.css'], 'button{width:100%}')
 })

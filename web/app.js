@@ -898,7 +898,7 @@ function offerPR(runAgent = false, goal) {
       '<details id="flowSettings"><summary>Browser flow · optional</summary>' +
       '<label>One step per line<textarea id="draftFlow" rows="4" maxlength="640" spellcheck="false" placeholder="fill #search&#10;click #filter&#10;visible #results"></textarea></label>' +
       '<p>Use fill or click with an element ID. End with visible, hidden, checked or unchecked. Up to 8 steps. Inputs use sample data. Leave blank for Clef 2 to plan checks from available controls. Saved steps take priority.</p></details>' +
-      '<p>Tests run in an isolated shell with the open files. UI drafts also require Browser Preview at 320, 390, 820 and 1440 px. Open the HTML entry and local dependencies. Merge and deployment stay manual. Settings sync across devices. ' +
+      '<p>Tests run in an isolated shell with the open files. UI drafts also require Browser Preview at 320, 390, 820 and 1440 px. Open the HTML entry and local dependencies. Preview checks up to 3 pages, including linked pages and recent UI regressions. Merge and deployment stay manual. Settings sync across devices. ' +
       (info.github && !token && !projectToken
         ? 'You can close this tab after the job starts.'
         : 'Keep this tab open for PR creation with a browser token.') +

@@ -6,7 +6,7 @@ import { secretPattern } from './projects.ts'
 export const widths = [320, 390, 820, 1440]
 const view = /\.(?:html?|css|s[ac]ss|less|[jt]sx|vue|svelte)$/i
 const code = /\.[cm]?[jt]s$/i
-function uiPath(files: Files, path: string, content: string) {
+export function uiPath(files: Files, path: string, content: string) {
   if (/(^|\/)(?:tests?|__tests__|spec|fixtures)\/|\.(?:spec|test)\./i.test(path)) return false
   if (view.test(path)) return true
   if (!code.test(path)) return false
@@ -23,7 +23,14 @@ export function touchesUI(files: Files, changes: Files) {
 type Step = (stage: string) => Promise<void>
 type Browser = Pick<BrowserRun, 'quickAction'>
 type Build = (files: Files) => Promise<string>
-type Finding = { width: number; issues: string[]; count: number; configured: boolean }
+export type Finding = {
+  links?: string[]
+  page?: string
+  width: number
+  issues: string[]
+  count: number
+  configured: boolean
+}
 const codes = [
   'empty page',
   'horizontal overflow',
@@ -38,27 +45,36 @@ const policy =
   "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'; connect-src 'none'; object-src 'none'"
 
 // Resolve local dependencies on the Worker, never from a user-supplied URL.
-export async function documentFor(files: Files, changes: Files, build: Build) {
+export async function documentFor(
+  files: Files,
+  changes: Files,
+  build: Build,
+  selected?: { path: string; seen: Set<string> },
+) {
   clean(files)
   const pages = Object.keys(files).filter((p) => /\.html?$/i.test(p))
   const changed = pages.filter((p) => Object.hasOwn(changes, p))
   const entry =
-    changed.length === 1
+    selected?.path ??
+    (changed.length === 1
       ? changed[0]
       : pages.includes('index.html')
         ? 'index.html'
         : pages.length === 1
           ? pages[0]
-          : ''
-  if (!entry || changed.length > 1) throw Error('Open a single HTML entry and its dependencies.')
+          : '')
+  if (!entry || !pages.includes(entry) || (!selected && changed.length > 1))
+    throw Error('Open an HTML entry and its dependencies.')
+  const seen = selected?.seen ?? new Set<string>()
+  seen.add(entry)
   if (secretPattern.test(JSON.stringify(files))) throw Error('Remove secrets from preview files.')
   if (entry === 'index.html' && /<script\b[^>]*\btype\s*=\s*["']?module/i.test(files[entry])) {
     const built = await build(files)
     if (!built?.trim() || built.length > 1000000 || secretPattern.test(built))
       throw Error('Check the local build.')
+    for (const path of Object.keys(changes)) if (!/\.html?$/i.test(path)) seen.add(path)
     return built
   }
-  const seen = new Set([entry])
   const inline = (el: Element, css: boolean) => {
     const ref = el.getAttribute(css ? 'href' : 'src')
     if (!ref) return
@@ -98,7 +114,7 @@ export async function documentFor(files: Files, changes: Files, build: Build) {
     .transform(new Response(files[entry], { headers: { 'content-type': 'text/html;charset=utf-8' } }))
   const html = await res.text()
   if (html.length > 1000000) throw Error('Preview too large.')
-  if (Object.keys(changes).some((p) => uiPath(files, p, changes[p]) && !seen.has(p)))
+  if (!selected && Object.keys(changes).some((p) => uiPath(files, p, changes[p]) && !seen.has(p)))
     throw Error('The entry does not load every changed UI file.')
   return html
 }
@@ -352,34 +368,49 @@ export async function previewGate(
   Object.assign(changes, edit.updated)
   const files = clean({ ...b.files, ...changes })
   if (!touchesUI(files, changes)) return true
-  let exercised: boolean[] | undefined
+  const exercised = new Set<string>()
   const check = async (snapshot: Files, delta: Files) => {
     await step('Browser Preview · ' + widths.join(' / ') + ' px')
     const results = await render(snapshot, delta)
-    if (results.length !== widths.length || results.some((r, i) => r.width !== widths[i]))
-      throw Error('Incomplete preview.')
-    if (exercised?.some((was, i) => was && !results[i].configured))
-      throw Error('Repair removed an exercised control.')
-    exercised = results.map((r) => r.configured)
+    if (!results.length || results.length % widths.length) throw Error('Incomplete preview.')
+    const coverage = new Set<string>(),
+      pages = new Set<string>()
+    const failures: string[] = []
+    for (let i = 0; i < results.length; i += widths.length) {
+      const group = results.slice(i, i + widths.length)
+      const path = group[0].page ?? ''
+      if (pages.has(path) || group.some((r, j) => r.width !== widths[j] || (r.page ?? '') !== path))
+        throw Error('Incomplete preview.')
+      pages.add(path)
+      if (group[0].links?.length) failures.push(path + ' · ' + group[0].links.join(', '))
+      const label = path ? path + ' · ' : ''
+      for (const r of group) {
+        if (r.configured) coverage.add(path + '@' + r.width)
+        if (r.issues.length) failures.push(label + r.width + ' px · ' + r.issues.join(', '))
+      }
+      const basic = group.filter((r) => !r.configured)
+      if (basic.length && basic.length !== group.length)
+        await step(
+          label + 'Responsive layout · basic checks at ' + basic.map((r) => r.width).join(' / ') + ' px',
+        )
+      if (group.some((r) => r.configured))
+        await step(
+          label +
+            'Browser flow · steps passed by width · ' +
+            group.map((r) => (r.configured ? r.count : '–')).join(' / '),
+        )
+      else
+        await step(
+          label +
+            (group.some((r) => r.count)
+              ? 'Automatic interactions by width · ' + group.map((r) => r.count).join(' / ')
+              : 'Layout only · no eligible controls'),
+        )
+    }
+    if ([...exercised].some((k) => !coverage.has(k))) throw Error('Repair removed an exercised control.')
+    for (const k of coverage) exercised.add(k)
     edit.preview = results
-    const basic = results.filter((r) => !r.configured)
-    if (basic.length && basic.length !== results.length)
-      await step('Responsive layout · basic checks at ' + basic.map((r) => r.width).join(' / ') + ' px')
-    if (results.some((r) => r.configured))
-      await step(
-        'Browser flow · steps passed by width · ' +
-          results.map((r) => (r.configured ? r.count : '–')).join(' / '),
-      )
-    else
-      await step(
-        results.some((r) => r.count)
-          ? 'Automatic interactions by width · ' + results.map((r) => r.count).join(' / ')
-          : 'Layout only · no eligible controls',
-      )
-    const problems = results
-      .filter((r) => r.issues.length)
-      .map((r) => r.width + ' px · ' + r.issues.join(', '))
-      .join(' | ')
+    const problems = failures.join(' | ')
     await step(problems ? 'Preview failed · ' + problems : 'Browser Preview passed')
     return problems
   }
@@ -419,7 +450,7 @@ export async function previewGate(
     edit.summary += '\n\nBrowser Preview failed. Draft withheld. ' + issues
   } catch {
     edit.summary +=
-      '\n\nBrowser Preview incomplete. Check the HTML entry, local dependencies and Browser Run binding. Draft withheld.'
+      '\n\nBrowser Preview incomplete. Check the HTML entries, linked files, revision and Browser Run binding. Draft withheld.'
     await step('Browser Preview incomplete')
   }
   edit.approved = false
