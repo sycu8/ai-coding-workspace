@@ -726,6 +726,9 @@ test('Auto combines two independent edits, repairs a narrow layout and reruns te
   )
     .bind(Date.now())
     .run()
+  await DB.prepare('INSERT INTO settings(key,value) VALUES(?,?)')
+    .bind('agentPrefs:11', JSON.stringify({ repo: 'sycu8/demo', flow: 'click #demo\nvisible #result' }))
+    .run()
   const steps = [],
     tests = [],
     sizes = []
@@ -769,6 +772,7 @@ test('Auto combines two independent edits, repairs a narrow layout and reruns te
           return { response: '{"ok":true}' }
         }
         const repair = data.plan.includes('Repair only')
+        if (repair) assert.match(data.plan, /click #demo, visible #result/)
         if (!repair) assert.equal(Object.keys(data.files).length, 1)
         const change = repair
           ? ['main.css', '800px', '100%']
@@ -797,7 +801,7 @@ test('Auto combines two independent edits, repairs a narrow layout and reruns te
         const overflow = options.viewport.width === 320 && options.html.includes('800px')
         return Response.json({
           success: true,
-          result: [{ results: [{ text: overflow ? '[1]' : '[]' }] }],
+          result: [{ results: [{ text: JSON.stringify({ flags: overflow ? [1] : [], count: 2 }) }] }],
         })
       },
     },
@@ -807,7 +811,8 @@ test('Auto combines two independent edits, repairs a narrow layout and reruns te
   assert.equal(result.approved, true, JSON.stringify(steps))
   assert.deepEqual(tests, ['button{width:800px}', 'button{width:100%}'])
   assert.deepEqual(sizes, [320, 390, 820, 1440, 320, 390, 820, 1440])
-  assert.ok(steps.indexOf('Retesting repaired layout') < steps.indexOf('review'))
+  assert.ok(steps.indexOf('Retesting repaired UI') < steps.indexOf('review'))
+  assert.ok(steps.includes('Browser flow · steps passed by width · 2 / 2 / 2 / 2'))
   assert.equal(result.previewRepaired, true)
   assert.equal(result.updated['main.css'], 'button{width:100%}')
 })

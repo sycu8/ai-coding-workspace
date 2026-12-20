@@ -3,9 +3,10 @@ import test from 'node:test'
 import { build } from 'esbuild'
 import { Miniflare } from 'miniflare'
 import { measureUI, previewGate, touchesUI, widths } from '../src/preview.ts'
+import { parseFlow } from '../src/flow.ts'
 import { retrieve } from '../web/repository.js'
 
-const ok = widths.map((width) => ({ width, issues: [] }))
+const ok = widths.map((width) => ({ width, issues: [], count: 0, configured: false }))
 const bad = ok.map((r) => (r.width === 320 ? { ...r, issues: ['horizontal overflow'] } : r))
 const step = async () => {}
 const b = { files: { 'index.html': '<button>demo</button>', 'main.css': 'initial' } }
@@ -54,7 +55,9 @@ test('Preview measures exactly four widths and rejects arbitrary browser output'
       sizes.push(options.viewport.width)
       return Response.json({
         success: true,
-        result: [{ results: [{ text: sizes.length === 1 ? '[1]' : '[]' }] }],
+        result: [
+          { results: [{ text: JSON.stringify({ count: 0, flags: sizes.length === 1 ? [1] : [] }) }] },
+        ],
       })
     },
   }
@@ -174,4 +177,51 @@ test('Workers HTMLRewriter inlines local scripts and CSS, rejects missing depend
     '<p>Unlinked styles</p>',
   ])
     assert.equal((await render({ ...files, 'index.html': html })).status, 400)
+})
+
+test('Browser flow accepts only bounded ID actions and a final assertion', () => {
+  assert.deepEqual(parseFlow(''), [])
+  assert.deepEqual(parseFlow('fill #query\r\nvisible #result-1'), [
+    { action: 'fill', id: 'query' },
+    { action: 'visible', id: 'result-1' },
+  ])
+  for (const bad of [
+    null,
+    [],
+    'click #x',
+    'visible #x',
+    'navigate https://example.org\nvisible #x',
+    'fill #x password\nhidden #x',
+    'click #x\nvisible #x,body',
+    'click #x\nvisible #x<script>',
+    'click #x\n'.repeat(8) + 'hidden #x',
+    'click #sk-' + 'x'.repeat(26) + '\nvisible #y',
+  ])
+    assert.throws(() => parseFlow(bad))
+})
+test('Failed assertions block a draft and only trusted action names reach the timeline', async () => {
+  const flow = parseFlow('click #demo\nvisible #done')
+  const render = (data) =>
+    measureUI(
+      {
+        quickAction: async () =>
+          Response.json({ success: true, result: [{ results: [{ text: JSON.stringify(data) }] }] }),
+      },
+      '<button>demo</button>',
+      flow,
+    )
+  for (const data of [
+    { flags: [], count: 0 },
+    { flags: [5], count: 2 },
+    { flags: [8], count: 2 },
+    { flags: [5], count: '1' },
+    { flags: [4, 4], count: 2 },
+    { flags: [7], count: 2 },
+  ])
+    await assert.rejects(render(data))
+  const result = edit()
+  assert.equal(await previewGate(b, result, () => render({ flags: [5], count: 1 }), step), false)
+  assert.equal(result.approved, false)
+  assert.match(result.summary, /320 px · flow step 2 failed · visible/)
+  assert.doesNotMatch(result.summary, /demo|#done/)
 })
