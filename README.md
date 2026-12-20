@@ -128,7 +128,13 @@ For a complex project edit, **Auto** lets Clef 2 select up to ten independent fi
 
 For UI edits, open an HTML entry and its local dependencies. Orange Code tries to load the entry and up to six referenced assets from the selected revision. Static HTML supports local scripts and CSS. Module-based projects need a root `index.html` and a successful single-file Vite build in the sandbox.
 
-Browser Run measures the candidate page at 320, 390, 820 and 1440 px. The Activity timeline reports empty pages, horizontal overflow, clipped or overlapping controls and script errors. The preview uses an isolated frame with external requests blocked. It checks the initial layout and each interaction. When no flow is configured, the preview tries an empty search field and a native checkbox or disclosure outside forms when available. The timeline distinguishes layout-only previews from exercised controls.
+Browser Run measures the candidate page at 320, 390, 820 and 1440 px. The Activity timeline reports empty pages, horizontal overflow, clipped or overlapping controls and script errors. The preview uses an isolated frame with external requests blocked. It checks the initial layout and each interaction. With no saved flow, an additional 390 px preview finds the first eligible control of each supported kind in the rendered page, including controls created by JavaScript. Clef 2 receives only the available control categories and focus labels derived from the task. It can combine two interactions into a test of up to eight steps.
+
+- Check a search field retains sample text, select and clear a checkbox, or open and close a native disclosure.
+- Check that an inactive tab shows its panel or a disclosure button toggles the associated panel. These checks require matching ARIA state and visibility.
+- Replay the chosen steps by control type and position. Widths with a different layout can fall back to basic checks. Activity shows which widths exercised the plan. A repair must retain coverage and pass the same steps.
+
+Savings mode, an unavailable or uncertain planner, or no supported controls use basic checks. These try an empty search field and a native toggle when present. Missing browser measurements still block a draft. Discovery adds at most one browser call and one Clef decision per preview, including any automatic repair. Use a saved flow for exact element IDs, repeated controls or journeys specific to your project. Saved flows skip discovery and take priority across devices.
 
 In **Pull request settings → Browser flow**, save up to eight steps per project, one action and one unique element ID per line. For example, use these steps for a local filter that reveals a results panel.
 

@@ -23,7 +23,7 @@ const result = await build({
       readFileSync('src/index.ts', 'utf8').replace(
         "import { DurableObject } from 'cloudflare:workers'",
         'class DurableObject {}',
-      ) + '\nexport {team,vault,generate}',
+      ) + '\nexport {team,vault,generate,planBrowserFlow}',
     loader: 'ts',
     resolveDir: process.cwd() + '/src',
   },
@@ -32,7 +32,7 @@ const result = await build({
   format: 'esm',
   write: false,
 })
-const { team, vault, generate } = await import(
+const { team, vault, generate, planBrowserFlow } = await import(
   'data:text/javascript;base64,' + Buffer.from(result.outputFiles[0].text).toString('base64')
 )
 test('D1 project memory isolation, rename, file selection, team handoff in both directions', async () => {
@@ -815,4 +815,61 @@ test('Auto combines two independent edits, repairs a narrow layout and reruns te
   assert.ok(steps.includes('Browser flow · steps passed by width · 2 / 2 / 2 / 2'))
   assert.equal(result.previewRepaired, true)
   assert.equal(result.updated['main.css'], 'button{width:100%}')
+})
+
+test('Project plans honor owner overrides, savings mode, failed selection and Clef usage', async (t) => {
+  const mf = new Miniflare({
+    modules: true,
+    script: 'export default {fetch(){return new Response("ok")}}',
+    d1Databases: ['DB'],
+  })
+  t.after(() => mf.dispose())
+  const DB = await mf.getD1Database('DB')
+  for (const sql of readFileSync('schema.sql', 'utf8').trim().split('\n')) await DB.prepare(sql).run()
+  await DB.prepare(upsert).bind('11', 'sycu8/demo', 'main', 1, 0).run()
+  const b = { project: '11', repo: 'sycu8/demo', task: 'Sửa menu điều hướng' }
+  const events = [],
+    calls = []
+  const env = {
+    DB,
+    GATEWAY: 'demo',
+    BROWSER: {
+      quickAction: async (_, opts) => {
+        assert.equal(opts.viewport.width, 390)
+        assert.deepEqual(opts.rejectRequestPattern, ['.*'])
+        calls.push('browser')
+        return Response.json({ success: true, result: [{ results: [{ text: '[-1,-1,0,-1,-1]' }] }] })
+      },
+    },
+    AI: {
+      run: async (model, q, options) => {
+        calls.push('clef')
+        assert.match(model, /clef-2/)
+        assert.equal(options.gateway.collectLog, false)
+        assert.deepEqual(JSON.parse(q.state), { available: ['panel'], focus: ['panel'] })
+        return { answers: { scenario: 'panel' }, usage: { input_tokens: 200 } }
+      },
+    },
+  }
+  const plan = () => planBrowserFlow(env, b, '<p>Private</p>', async (s) => events.push(s))
+  assert.equal((await plan()).steps.length, 4)
+  assert.match(events.at(-1), /Clef 2/)
+  assert.deepEqual(calls, ['browser', 'clef'])
+  assert.equal(
+    (await DB.prepare("SELECT input FROM project_usage WHERE id='11' AND model='clef'").first()).input,
+    200,
+  )
+  env.AI.run = async () => {
+    throw Error('offline')
+  }
+  assert.equal(await plan(), undefined)
+  assert.match(events.at(-1), /basic checks/)
+  await DB.prepare("INSERT INTO project_budget(id,usd) VALUES('11',0.00005)").run()
+  calls.length = 0
+  assert.equal(await plan(), undefined)
+  await DB.prepare("INSERT INTO settings(key,value) VALUES('agentPrefs:11',?)")
+    .bind(JSON.stringify({ repo: b.repo, flow: 'click #btn\nvisible #result' }))
+    .run()
+  assert.equal((await plan()).steps[0].id, 'btn')
+  assert.deepEqual(calls, [])
 })

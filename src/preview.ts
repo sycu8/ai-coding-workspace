@@ -1,3 +1,4 @@
+import { controlSelectors, discoveryWidth, inventory } from './scenarios.ts'
 import { type FlowStep } from './flow.ts'
 import { clean, type Files } from './core.ts'
 import { secretPattern } from './projects.ts'
@@ -104,7 +105,7 @@ export async function documentFor(files: Files, changes: Files, build: Build) {
 
 // The outer page owns the result. The sample runs in a separate opaque origin.
 // Do not export arbitrary page text, URLs, HTML or console output to the model.
-export function fixture(html: string, width: number, flow: FlowStep[] = []) {
+export function fixture(html: string, width: number, flow: FlowStep[] = [], discover = false) {
   const key = crypto.randomUUID()
   const probe = `<script>(function(){
     const key=${JSON.stringify(key)}, send=parent.postMessage.bind(parent);
@@ -164,7 +165,48 @@ export function fixture(html: string, width: number, flow: FlowStep[] = []) {
         await wait(100);
         return true;
       }
-      async function run({action,id}){
+      // Use ordinal references within a control family. No page content crosses the frame.
+      const selectors=${JSON.stringify(controlSelectors)};
+      const controls=selectors.map(selector=>Array.from(document.querySelectorAll(selector)).slice(0,100));
+      const panel=el=>document.getElementById(el.getAttribute('aria-controls'));
+      const safe=el=>enabled(el) && !el.form && !el.closest('form') &&
+        !el.matches('[formaction],[popovertarget],[commandfor]');
+      function eligible(el,kind){
+        if(!safe(el))return false;
+        if(kind===0)return !el.checked&&!el.indeterminate;
+        if(kind===1)return !el.parentElement.open;
+        if(kind===4)return writable(el)&&!el.value&&(el.maxLength<0||el.maxLength>=6);
+        return el.getAttribute(kind===2?'aria-expanded':'aria-selected')==='false' &&
+          !!panel(el) && !visible(panel(el));
+      }
+      if(${discover}){
+        const inventory=controls.map((list,kind)=>list.findIndex(el=>eligible(el,kind)));
+        send({key,width:innerWidth,flags:[],count:0,inventory},'*');
+        return;
+      }
+      function expected(el,kind,action){
+        if(action==='filled')return el.value==='Orange';
+        if(action==='selected')return el.getAttribute('aria-selected')==='true'&&visible(panel(el));
+        if(action==='expanded'||action==='collapsed'){
+          const open=action==='expanded';
+          return kind===1 ? el.parentElement.open===open :
+            el.getAttribute('aria-expanded')===String(open)&&!!panel(el)&&visible(panel(el))===open;
+        }
+        return false;
+      }
+      async function run({action,id,target}){
+        if(target){
+          const el=controls[target.kind][target.index];
+          if(!el||!safe(el)||!el.matches(selectors[target.kind]))return false;
+          if(action==='click')return click(el);
+          if(action==='fill')return fill(el);
+          for(let i=0;i<8;i++){
+            if(!safe(el))return false;
+            if(action==='checked'?el.checked:action==='unchecked'?!el.checked:expected(el,target.kind,action))return true;
+            await wait(45);
+          }
+          return false;
+        }
         for(let i=0;i<8;i++){
           const matches=document.querySelectorAll('[id="'+id+'"]');
           if(matches.length>1)return false;
@@ -182,7 +224,9 @@ export function fixture(html: string, width: number, flow: FlowStep[] = []) {
         return false;
       }
       let count=0;
-      if(steps.length){
+      const fallback=!!steps[0]?.target && innerWidth!==${discoveryWidth} &&
+        steps.some(({target:t})=>!eligible(controls[t.kind][t.index],t.kind));
+      if(steps.length && !fallback){
         for(const step of steps){
           if(!(await run(step))){flags.add(5);break}
           count++;
@@ -207,7 +251,7 @@ export function fixture(html: string, width: number, flow: FlowStep[] = []) {
           inspect();
         }
       }
-      send({key,width:innerWidth,flags:[...flags],count},'*')
+      send({key,width:innerWidth,flags:[...flags],count,fallback},'*')
     },300),{once:true});
   })()</script>`
   const child =
@@ -222,21 +266,40 @@ export function fixture(html: string, width: number, flow: FlowStep[] = []) {
     if (e.source!==frame.contentWindow||e.data?.key!==${JSON.stringify(key)}||e.data.width!==${width}||!Array.isArray(e.data.flags)||document.getElementById('report')) return;
     if(!Number.isInteger(e.data.count)||e.data.count<0||e.data.count>${flow.length || 2}||
         e.data.flags.length>${codes.length}||e.data.flags.some(i=>!Number.isInteger(i)||i<0||i>=${codes.length}))return;
+    const list=e.data.inventory;
+    if(${discover}&&(!Array.isArray(list)||list.length!==${controlSelectors.length}||list.some(i=>!Number.isInteger(i)||i< -1||i>=100)))return;
     const result=document.createElement('output');
-    result.id='report'; result.textContent=JSON.stringify({flags:e.data.flags,count:e.data.count}); document.body.append(result);
+    result.id='report'; result.textContent=JSON.stringify(${discover}?list:{flags:e.data.flags,count:e.data.count,...(e.data.fallback?{fallback:true}:{})}); document.body.append(result);
   });
   frame.srcdoc=${JSON.stringify(child).replaceAll('<', '\\u003c')};
   </script>`
 }
-export function options(html: string, width: number, flow: FlowStep[] = []): BrowserRunScrapeOptions {
+export function options(
+  html: string,
+  width: number,
+  flow: FlowStep[] = [],
+  discover = false,
+): BrowserRunScrapeOptions {
   return {
-    html: fixture(html, width, flow),
+    html: fixture(html, width, flow, discover),
     viewport: { width, height: width < 800 ? 844 : 900 },
     rejectRequestPattern: ['.*'],
     waitForSelector: { selector: '#report', timeout: 6000 },
     elements: [{ selector: '#report' }],
     actionTimeout: 12000,
   }
+}
+
+async function readBrowser(browser: Browser, request: BrowserRunScrapeOptions) {
+  const response = await browser.quickAction('scrape', request)
+  if (!response.ok) throw Error('Preview service unavailable.')
+  const report = await response.json<BrowserRunScrapeSuccessResponse>()
+  const raw = report.result?.[0]?.results
+  if (!report.success || raw?.length !== 1) throw Error('Missing browser measurement.')
+  return JSON.parse(raw[0].text)
+}
+export async function discoverControls(browser: Browser, html: string) {
+  return inventory(await readBrowser(browser, options(html, discoveryWidth, [], true)))
 }
 
 export async function measureUI(
@@ -246,19 +309,17 @@ export async function measureUI(
 ): Promise<Finding[]> {
   const results: Finding[] = []
   for (const width of widths) {
-    const response = await browser.quickAction('scrape', options(html, width, flow))
-    if (!response.ok) throw Error('Preview service unavailable.')
-    const report = await response.json<BrowserRunScrapeSuccessResponse>()
-    const raw = report.result?.[0]?.results
-    if (!report.success || raw?.length !== 1) throw Error('Missing browser measurement.')
-    const { flags, count } = JSON.parse(raw[0].text)
+    const { flags, count, fallback } = await readBrowser(browser, options(html, width, flow))
+    if (fallback !== undefined && (fallback !== true || width === discoveryWidth || !flow[0]?.target))
+      throw Error('Unexpected browser fallback.')
+    const configured = !!flow.length && !fallback
     if (
       !Array.isArray(flags) ||
       !Number.isInteger(count) ||
       count < 0 ||
       flags.length > codes.length ||
       new Set(flags).size !== flags.length ||
-      (flow.length
+      (configured
         ? count > flow.length ||
           flags.includes(5) !== (count !== flow.length) ||
           flags.includes(6) ||
@@ -270,7 +331,7 @@ export async function measureUI(
     results.push({
       width,
       count,
-      configured: !!flow.length,
+      configured,
       issues: flags.map((i) =>
         i === 5 ? 'flow step ' + (count + 1) + ' failed · ' + flow[count].action : codes[i],
       ),
@@ -291,14 +352,24 @@ export async function previewGate(
   Object.assign(changes, edit.updated)
   const files = clean({ ...b.files, ...changes })
   if (!touchesUI(files, changes)) return true
+  let exercised: boolean[] | undefined
   const check = async (snapshot: Files, delta: Files) => {
     await step('Browser Preview · ' + widths.join(' / ') + ' px')
     const results = await render(snapshot, delta)
     if (results.length !== widths.length || results.some((r, i) => r.width !== widths[i]))
       throw Error('Incomplete preview.')
+    if (exercised?.some((was, i) => was && !results[i].configured))
+      throw Error('Repair removed an exercised control.')
+    exercised = results.map((r) => r.configured)
     edit.preview = results
-    if (results[0].configured)
-      await step('Browser flow · steps passed by width · ' + results.map((r) => r.count).join(' / '))
+    const basic = results.filter((r) => !r.configured)
+    if (basic.length && basic.length !== results.length)
+      await step('Responsive layout · basic checks at ' + basic.map((r) => r.width).join(' / ') + ' px')
+    if (results.some((r) => r.configured))
+      await step(
+        'Browser flow · steps passed by width · ' +
+          results.map((r) => (r.configured ? r.count : '–')).join(' / '),
+      )
     else
       await step(
         results.some((r) => r.count)
