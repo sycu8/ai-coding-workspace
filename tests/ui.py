@@ -137,7 +137,8 @@ with sync_playwright() as pl:
   rows=[dict(id=str(i),repo='sycu8/'+repo,branch='main',private=0,archived=0,notes=repo) for i,repo in enumerate(['alpha','beta'],1)]
   p.route('**/api/agents',lambda r:r.fulfill(json=dict(ok=True,tasks=[])))
   p.route('**/api/projects',lambda r:r.fulfill(json=rows))
-  p.route('**/api/project',lambda r:r.fulfill(json=dict(project=rows[int(r.request.post_data_json['id'])-1],events=[],progress=dict(total=8,done=6,active=1,failed=1))))
+  watch=dict(heads=[dict(sha='a'*40,at=1700000000000,subject='Fix rounding on order totals',added=12,removed=3,paths=['src/calc.js'])],checked=1700000000000,policy=dict(version='',enabled=False,paths=[],test=''))
+  p.route('**/api/project',lambda r:r.fulfill(json=dict(watch=watch,project=rows[int(r.request.post_data_json['id'])-1],events=[],progress=dict(total=8,done=6,active=1,failed=1))))
   p.route('**/api/github',lambda r:r.fulfill(json=dict(sha='a'*40,base='main',paths=['README.md']) if r.request.post_data_json['method']=='tree' else dict(text='project code')))
   p.route('**/api/stream',lambda r:r.fulfill(content_type='application/x-ndjson',body='{"t":"answer '+r.request.post_data_json['project']+'"}\n{"done":true,"route":"GPT"}\n'))
   def select(repo):
@@ -168,7 +169,44 @@ with sync_playwright() as pl:
   assert not p.input_value('#task') and 'answer 1' not in p.inner_text('#thread')
   p.click('#context [data-act=memory]')
   assert "sycu8/beta" in p.inner_text("#brainView")
-  assert p.locator('#brainView .brainCard').count()==4
+  assert p.locator('#brainView .brainGrid .brainCard').count()==4
+  assert 'Fix rounding' in p.inner_text('.headWatch')
+  assert p.get_attribute('.headWatch a','href')=='https://github.com/sycu8/beta/commit/'+'a'*40
+  stats=[]
+  def insights(r):
+   d=r.request.post_data_json
+   stats.append(d)
+   assert d['project']=='2'
+   rating=d.get('rating')
+   r.fulfill(json=dict(calls=24,saved=1520,input=3400,clef=dict(calls=5,priced=5,usd=0.0035,tokens=15000),useful=int(rating=='useful'),rated=int(bool(rating)),automatic=[dict(id='example',text='Keep the test fixture small.',rating=rating)],version='m0',reused=4300,unknown=0))
+  p.route('**/api/memory-stats',insights)
+  p.click('#insightsViewBtn')
+  p.wait_for_selector('#insightMetrics :text("Unrated")')
+  assert '1,520' in p.inner_text('#insightMetrics') and '$0.003500' in p.inner_text('#insightMetrics')
+  p.select_option('#period','30')
+  p.wait_for_selector('#insightStatus:text("24 model")')
+  p.click('#quality summary')
+  p.click('#ratings button:has-text("Useful")')
+  p.wait_for_selector('#insightMetrics :text("100% useful")')
+  assert stats[-1]['days']==30 and stats[-1]['id']=='example'
+  assert p.evaluate("document.querySelector('#popup').scrollWidth<=document.querySelector('#popup').clientWidth")
+  def policy(r):
+   d=r.request.post_data_json
+   assert d['project']=='2' and d['repo']=='sycu8/beta'
+   if d['enabled']:
+    assert d['confirm']=='DRAFT ONLY' and d['test']=='node --test' and d['paths']==['src/calc.js']
+   else:assert d['version']=='saved'
+   r.fulfill(json=dict(enabled=d['enabled'],version='saved'))
+  p.route('**/api/brain-settings',policy)
+  p.click('#agentViewBtn')
+  p.fill('#reviewPaths','src/calc.js')
+  p.fill('#reviewTest','node --test')
+  p.once('dialog',lambda d:d.accept())
+  p.click('#enableReview')
+  p.wait_for_selector('#agentMode:text("Draft only")')
+  p.click('#stopReview')
+  p.wait_for_selector('#agentMode:text("Off")')
+  p.click('#brainViewBtn')
   p.click('[aria-label="Add Goal"]')
   assert p.input_value('#memKind')=='Goal'
   p.click('#memCancel')

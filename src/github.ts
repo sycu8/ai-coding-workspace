@@ -1,10 +1,11 @@
 import { owner, ownsRepo } from './identity'
 import { valid, clean, type Files } from './core'
-export async function github(body: any, key: string, method: string) {
+export async function github(body: any, key: string, method: string, guard?: () => Promise<void>) {
   const { repo, sha, base, changes } = body
   if (typeof repo !== 'string' || !ownsRepo(repo) || repo.endsWith('/..') || repo.endsWith('/.'))
     throw Error('Only ' + owner.login + ' repositories are supported.')
   const call = async (path: string, payload?: any) => {
+    if (payload && guard) await guard()
     let r = await fetch('https://api.github.com/repos/' + repo + path, {
       method: payload ? 'POST' : 'GET',
       headers: {
@@ -100,6 +101,37 @@ export async function github(body: any, key: string, method: string) {
       same: pr.head.repo?.id === meta.id,
     }
   }
+  if (method === 'snapshot') {
+    const meta = await call('')
+    if (
+      !body.projectId ||
+      String(meta.id) !== body.projectId ||
+      meta.default_branch !== base ||
+      meta.archived
+    )
+      throw Error('Repository or branch changed.')
+    const commit = await call('/commits/' + encodeURIComponent(base))
+    if (!/^[a-f0-9]{40}$/.test(commit.sha)) throw Error('Invalid repository head.')
+    const subject = String(commit.commit?.message || '')
+      .split(/[\n\r]/)[0]
+      .slice(0, 120)
+    return {
+      sha: commit.sha,
+      at: Date.parse(commit.commit?.committer?.date) || Date.now(),
+      subject: /https?:|@|secret|bearer|token|password|private key|[a-z0-9_+-]{28,}/i.test(subject)
+        ? 'Commit title withheld'
+        : subject,
+      paths: (commit.files || [])
+        .map((f: any) => f.filename)
+        .filter(
+          (path: string) =>
+            valid(path) && !/(^|\/)\.|token|private|password|[a-z0-9_+-]{28,}/i.test(path),
+        )
+        .slice(0, 8),
+      added: Number(commit.stats?.additions) || 0,
+      removed: Number(commit.stats?.deletions) || 0,
+    }
+  }
   if (method === 'tree') {
     const meta = await call('')
     if (body.projectId && String(meta.id) !== body.projectId)
@@ -160,6 +192,7 @@ export async function github(body: any, key: string, method: string) {
   )
     throw Error('PRs are limited to ordinary source changes.')
   let info = await call('')
+  if (guard && (String(info.id) !== body.projectId || info.archived)) throw Error('Repository changed.')
   if (base !== info.default_branch || (await call('/commits/' + encodeURIComponent(base))).sha !== sha)
     throw Error('Base branch changed. Reopen the repo before creating a PR.')
   const parent = await call('/git/commits/' + sha)
@@ -173,12 +206,15 @@ export async function github(body: any, key: string, method: string) {
   const commit = await call('/git/commits', { message: title, tree: tree.sha, parents: [sha] })
   const head = 'orange-code/' + crypto.randomUUID().slice(0, 12)
   await call('/git/refs', { ref: 'refs/heads/' + head, sha: commit.sha })
+  if (guard && (await call('/commits/' + encodeURIComponent(base))).sha !== sha)
+    throw Error('Default branch advanced.')
   const pr = await call('/pulls', {
     title,
     base,
     head,
     draft: true,
     body:
+      (guard ? 'Autonomous review · Sandbox checks passed. Owner review required.\n\n' : '') +
       'Orange Code · ' +
       paths.length +
       ' file(s). Review the diff and CI before merging. Production deployment requires separate approval.',

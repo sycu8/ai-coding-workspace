@@ -156,11 +156,40 @@ export async function enrich(db: D1Database, b: any, topic?: (s: string) => stri
   }
   const shared = ['orchestrator', 'crew'].includes(b.model)
   const cachedAsk = b.cache === true && b.mode === 'ask'
-  const [recent, record, sharedNotes] = await Promise.all([
+  const [recent, record, sharedNotes, head] = await Promise.all([
     events(db, p.id, 60),
     knowledge(db, p.id),
     globalContext(db, p.id),
+    db
+      .prepare(
+        "SELECT json_extract(value,'$.heads[0]') item FROM settings WHERE key=? AND json_extract(value,'$.repo')=? AND json_extract(value,'$.base')=?",
+      )
+      .bind('brainWatch:' + p.id, p.repo, p.branch)
+      .first<string>('item'),
   ])
+  const snapshot = head ? JSON.parse(head) : null
+  // The commit subject and filenames are display-only. Never inject arbitrary Git messages.
+  const change =
+    snapshot && snapshot.sha === b.sha
+      ? '[Verified Git head ' +
+        b.sha.slice(0, 8) +
+        '] +' +
+        snapshot.added +
+        ' / -' +
+        snapshot.removed +
+        ' lines. Observed file types: ' +
+        [
+          ...new Set<string>(
+            snapshot.paths
+              .map((path: string) => path.split('.').pop())
+              .filter((ext: string) =>
+                /^(js|mjs|jsx|ts|tsx|vue|css|html|json|py|sql|md|toml|go|rs|java|kt|swift|rb|php|sh|yaml|yml)$/.test(
+                  ext,
+                ),
+              ),
+          ),
+        ].join(', ')
+      : undefined
   const past = recent
     .filter(
       (r) =>
@@ -176,7 +205,9 @@ export async function enrich(db: D1Database, b: any, topic?: (s: string) => stri
   b.memory = {
     repo: p.repo,
     commit: b.sha,
-    notes: [p.notes, relevantNotes(record.entries, words), sharedNotes].filter(Boolean).join('\n'),
+    notes: [p.notes, relevantNotes(record.entries, words), sharedNotes, change]
+      .filter(Boolean)
+      .join('\n'),
     history: past
       .sort((a, b) => score(b) - score(a))
       .slice(0, 3)

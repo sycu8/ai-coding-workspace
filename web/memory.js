@@ -1,8 +1,8 @@
 import { brain } from './brain'
-export function memoryEditor(root, api, info, record, events, sha, latest, progress) {
+export function memoryEditor(root, api, info, record, events, sha, latest, progress, watch, workspace) {
   const project = info.id
   root.innerHTML = `<div id="brainTabs" role="group" aria-label="Project Brain views"></div>
- <div id="brainView"></div>
+ <div id="brainView"></div><div id="insightsView" hidden></div><div id="agentView" hidden></div>
  <div id="globalView" hidden>
  <div class="memHead"><b>Global Memory</b><button id="guideRefresh">Refresh</button></div>
  <p>Only reviewed technical notes from public repositories can be shared. Enable each note separately to include it in this project’s prompts. Shared notes may reach your selected model provider.</p>
@@ -36,7 +36,7 @@ export function memoryEditor(root, api, info, record, events, sha, latest, progr
     parent.append(node)
     return node
   }
-  const dashboard = brain(root, api, info, progress, events, edit)
+  const dashboard = brain(root, api, info, progress, events, edit, watch, workspace)
   function edit(entry) {
     editing = entry?.id
     text.value = entry?.text || ''
