@@ -549,3 +549,50 @@ test('D1 timeline keeps the baseline, rejects stale restores, isolates projects 
     await mf.dispose()
   }
 })
+
+test('A focused Auto edit uses one Clef decision, skips planning and retains independent review', async () => {
+  const calls = []
+  const env = {
+    DB: { prepare: () => ({ all: async () => ({ results: [] }) }), batch: async () => {} },
+    AI: {
+      run: async (m, q) => {
+        calls.push(m)
+        if (m.includes('clef'))
+          return {
+            answers: {
+              level: { choice: 'simple' },
+              method: { choice: 'focused' },
+              editor: { choice: 'glm' },
+            },
+          }
+        if (m.includes('gemma')) {
+          assert.match(q.messages[0].content, /^Review/)
+          return { response: '{"ok":true,"note":"ok"}' }
+        }
+        assert.match(m, /glm/)
+        return {
+          response: JSON.stringify({
+            summary: 'Edited',
+            edits: [{ path: 'file.ts', before: 'left', after: 'right' }],
+          }),
+        }
+      },
+    },
+  }
+  const result = await team(
+    env,
+    {
+      task: 'Fix alignment',
+      model: 'auto',
+      mode: 'edit',
+      history: '',
+      focus: 'file.ts',
+      files: { 'file.ts': 'left' },
+    },
+    async () => {},
+  )
+  assert.equal(result.updated['file.ts'], 'right')
+  assert.equal(result.approved, true)
+  assert.equal(calls.length, 3)
+  assert.match(result.route, /Clef 2 · focused/)
+})

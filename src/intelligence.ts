@@ -139,7 +139,7 @@ export async function cacheKey(b: any) {
     return
   const fingerprint = await digest(
     JSON.stringify([
-      'v4',
+      'v5',
       b.sourcePaths,
       b.history || '',
       b.project,

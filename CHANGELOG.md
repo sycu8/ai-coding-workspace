@@ -1,3 +1,9 @@
+# Orange Code v1.13.0
+
+- Start conversations, coding tasks and parallel assignments in Auto. Clef 2 uses the brief, project decisions, history and relevant sources to choose an approach and models. Find manual choices under Auto → Advanced.
+- Run clear requests to edit a connected project without a setup dialog. Without configured tests the changes stay in the workspace. Draft publication still requires passing tests and the project setting. Autonomous drafts still require owner approval to merge.
+- Automatically index eligible files from active public and private repositories in the background with a private R2 bucket, Vectorize and Workers AI. Reuse unchanged files, isolate revisions and show progress in Project Brain.
+
 # Orange Code v1.12.1
 
 - Keep the original task when starting Agent from a project conversation or continuing in English or Vietnamese. A plain “yes” stays read-only.

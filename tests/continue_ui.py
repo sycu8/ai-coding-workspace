@@ -16,7 +16,7 @@ with sync_playwright() as pw:
    path=r.request.url.split('/')[-1]
    data=r.request.post_data_json if r.request.method=='POST' else {}
    if path=='agents':return r.fulfill(json=dict(ok=True,tasks=[]))
-   if path=='status':return r.fulfill(json=dict(local=True,github=True,user='example',models=['workers']))
+   if path=='status':return r.fulfill(json=dict(local=True,github=True,user='example',models=['auto','workers','grok','astra']))
    if path=='stream':
     asks.append(data)
     return r.fulfill(content_type='application/x-ndjson',body=json.dumps(dict(t='Review Badge.tsx and Forecast.tsx'))+'\n'+json.dumps(dict(done=True,model='glm',sources=[dict(path=p,chars=len(data['files'][p])) for p in data['sourcePaths']]))+'\n')
@@ -37,14 +37,19 @@ with sync_playwright() as pw:
   page.goto('http://127.0.0.1:4118')
   page.wait_for_selector('#context [data-act=pr]')
   page.wait_for_timeout(150)
+  assert page.inner_text('#model')=='Auto' and not page.locator('#composer select').count()
+  page.click('#model')
+  page.click('#manualRouting summary')
+  page.select_option('#modelOverride','workers')
+  assert page.inner_text('#model')=='Workers AI'
+  page.click('#model')
+  page.click('#resetModel')
   page.fill('#task',goal)
+  assert page.inner_text('#model')=='Auto'
   page.click('#send')
-  assert page.is_checked('#draftAuto')
-  page.click('#draftSubmit')
-  assert 'test command' in page.inner_text('#draftError') and not runs
-  page.click('#localEdit')
+  assert not page.locator('#localEdit').is_visible()
   page.wait_for_selector('#thread :text("Pass 1")')
-  assert not runs[0]['publish'] and not runs[0]['test'] and runs[0]['files']['app.tsx']=='original'
+  assert runs[0]['model']=='auto' and not runs[0]['publish'] and not runs[0]['test'] and runs[0]['files']['app.tsx']=='original'
   assert 'Draft PR' in page.inner_text('#context')
   page.click('#context [data-act=continueAgent]')
   page.wait_for_selector('#thread :text("Pass 2")')
@@ -68,11 +73,17 @@ with sync_playwright() as pw:
   page.reload()
   page.wait_for_timeout(300)
   page.fill('#task',goal)
+  page.click('#model')
+  page.click('#manualRouting summary')
+  page.select_option('#modelOverride','pair')
   page.click('#send')
+  assert page.is_checked('#draftAuto')
+  page.click('#draftSubmit')
+  assert 'test command' in page.inner_text('#draftError') and len(runs)==3
   page.fill('#draftTest','test -s app.tsx')
   page.click('#draftSubmit')
   page.wait_for_selector('#thread :text("Pass 4")')
-  assert runs[-1]['publish']==dict(repo='org/example',sha='a'*40,base='main')
+  assert runs[-1]['model']=='pair' and runs[-1]['publish']==dict(repo='org/example',sha='a'*40,base='main')
   previous=dict(initial,threads=[[dict(user=True,text=goal),dict(text='saved edit',meta='Plan auto · Code grok · Review'),dict(user=True,text='Continue'),dict(text='old ask')]])
   page.add_init_script("localStorage.setItem('orange-last-job-8','old')")
   # Load the old session without overwriting it on document navigation.
@@ -101,7 +112,7 @@ with sync_playwright() as pw:
   second.once('dialog',lambda d:d.accept())
   second.click('#context [data-act=continueAgent]')
   second.wait_for_selector('#thread :text("Pass 6")')
-  assert runs[-1]['parentId']=='cloud-run' and runs[-1]['test']=='npm test' and runs[-1]['publish']
+  assert runs[-1]['model']=='auto' and runs[-1]['parentId']=='cloud-run' and runs[-1]['test']=='npm test' and runs[-1]['publish']
   assert 'Improve the mobile menu too' in runs[-1]['task'] and runs[-1]['files']['app.tsx']=='from mobile'
   second.close()
   # Replay a pre-upgrade Ask conversation. A yes alone must never start a job.
@@ -118,7 +129,7 @@ with sync_playwright() as pw:
   third.click('#send')
   third.wait_for_selector('#thread details summary')
   assert 'Read-only' in third.inner_text('#thread') and not asks[-1]['cache']
-  assert goal in asks[-1]['history'] and len(runs)==6 and len(prs)==1
+  assert asks[-1]['model']=='auto' and goal in asks[-1]['history'] and len(runs)==6 and len(prs)==1
   assert set(asks[-1]['files'])=={'src/Badge.tsx','src/Forecast.tsx'}
   third.fill('#task','ok continue')
   assert third.inner_text('#mode')=='Agent'
