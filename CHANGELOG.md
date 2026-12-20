@@ -1,3 +1,9 @@
+# Orange Code v1.11.0
+
+- Open Memory to see Project Brain with goals, architecture, decisions, milestones and the last 24 hours of Agent activity.
+- Clef 2 compares related automatic excerpts after eligible completions. Consolidated decisions remain recoverable in the memory timeline.
+- Review technical notes from public repositories in Global Memory and opt in separately for each receiving project. Revoke shared notes at the source.
+
 # Orange Code v1.10.0
 
 - Restore completed project edits for 30 days and preview or restore the last 30 long-term memory versions per project.

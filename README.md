@@ -169,9 +169,21 @@ Background drafts require a server-side GitHub connection with write permissions
 
 ## Long-term project memory
 
-Open **Project memory** to record architecture, decisions and milestones. Use **Remember last answer** to review an excerpt before saving. Search saved tasks and answers in **Project history** and promote useful excerpts to entries. Entries stay with the GitHub repository ID across renames.
+Select **Memory** to open **Project Brain**. The overview shows goals, architecture, decisions, milestones, the latest exchange and Agent activity for the previous 24 hours. Task counts describe run status, not test results. Choose **+ Add** to record a goal or decision. The **Memory** tab contains the editor and history. Use **Remember last answer** to review an excerpt before saving. Search saved tasks and answers in **Project history** and promote useful excerpts to entries. Entries stay with the GitHub repository ID across renames.
 
 D1 stores up to 40 entries per project, each up to 600 characters. Project chat and coding prompts include all saved entries, project instructions and recent context. All entries can reach the selected model providers and increase input cost. After eligible completed outputs, Clef 2 selects a short excerpt of a goal, decision or outcome, or skips it. This background call uses the project budget. The latest exchange is recorded separately while selection completes. A full memory replaces the oldest automatic entry first and preserves manual notes. Edit a Clef excerpt to keep it as a manual entry. Check excerpts for accuracy. Attachment-only analysis, independent web research, failed checks and cached replays do not trigger automatic capture. Keep credentials out of notes. Deleting a note leaves past tasks and answers intact. Concurrent edits require reopening memory to avoid overwriting a newer version.
+
+### Automatic consolidation
+
+After an eligible answer, Clef 2 selects an excerpt, including a project goal or an architectural decision. For a new goal, architecture note or decision, a second budget-checked call compares up to four automatic entries with at least two matching terms. Clef can keep the original, retain separate facts or select a newer excerpt to replace duplicates and obsolete decisions. The reviewer cannot generate free-form text or modify manual entries. Milestones are excluded from comparison. A concurrent memory edit invalidates a pending consolidation. Review the timeline to undo a mistaken replacement. This runs on new activity, without an idle scan.
+
+### Global Memory
+
+In a public, active source project open **Memory → Global Memory → Share a technical note**. Write a reusable rule, review it and confirm. You can also open a manual decision or architecture entry and select **Prepare shared note** to start a draft. Keep names, personal details, links and credentials out of the draft. Sharing creates an independent copy of the reviewed text in this workspace. Updating or deleting a local entry does not edit the copy.
+
+In a receiving project open **Global Memory** and choose **Use in this project**. No shared notes enter prompts by default. Only selected text travels to the model. Repository names, files, task history and private entries are excluded from the shared library. A private project can receive guidance but cannot publish notes. A source marked private or archived by repository sync pauses distribution. Up to 40 notes are available in the workspace, with 320 characters each and up to 8 enabled per recipient.
+
+Use **Disable** at a recipient or **Revoke** at the source to stop new injections. These actions change cache eligibility. They do not erase existing conversations, previous answers, copied excerpts or requests already in progress. Project timeline restores leave Global Memory unchanged.
 
 ### Memory timeline
 

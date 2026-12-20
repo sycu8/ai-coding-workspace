@@ -1588,7 +1588,7 @@ pre {
   padding: 16px;
 }
 #popup:has(#memoryEditor) {
-  max-width: min(94vw, 570px);
+  max-width: min(94vw, 680px);
 }
 #memoryEditor {
   margin: 18px 0 8px;
@@ -1769,4 +1769,60 @@ pre {
 #attachments small {
   width: 100%;
   color: #666;
+}
+
+#brainTabs {
+ display:flex;
+ gap:3px;
+ padding:4px;
+ margin-bottom:16px;
+ background:var(--light);
+ border-radius:11px;
+}
+#brainTabs button {
+ flex:1;
+ font-size:13px;
+ min-height:36px;
+ font-weight:600;
+ padding:5px 2px;
+}
+#brainTabs [aria-pressed=true] {
+ background:white;
+ color:#a0390a;
+ box-shadow:0 1px 5px #3220061f;
+}
+.brainScope {
+ display:flex;
+ flex-wrap:wrap;
+ align-items:center;
+ justify-content:space-between;
+ gap:5px;
+ margin:0 0 12px;
+}
+#memoryEditor {overflow-wrap:anywhere}
+#memoryEditor small {color:#60635d;line-height:1.45}
+.brainActivity {
+ background:linear-gradient(118deg,#fff2e8,#fff9ef);
+ border:1px solid #f5ddc8;
+ border-radius:14px;
+ padding:16px;
+ margin-bottom:12px;
+}
+.brainMetrics {display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:13px}
+.brainMetrics b {display:block;color:#963606;font-size:23px;font-variant-numeric:tabular-nums}
+.brainLatest {margin-top:11px;padding-top:10px;border-top:1px solid #eedaca;line-height:1.5}
+.brainGrid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:12px 0}
+.brainCard {border:1px solid var(--line);padding:11px 14px 14px;border-radius:12px;min-width:0}
+.brainCard button,#guideRefresh {color:#a0390a;font-size:13px;font-weight:600}
+.brainCard .memHead {margin-bottom:4px}
+.brainCard summary {line-height:1.55}
+.brainCard p {white-space:pre-wrap}
+#guideList article {margin-bottom:10px}
+#guideList button {background:var(--pale)}
+#guideForm summary {color:#a0390a}
+@media(max-width:560px){
+ .brainMetrics {grid-template-columns:repeat(2,minmax(0,1fr))}
+ .brainGrid {grid-template-columns:1fr}
+ #brainTabs button {font-size:12px}
+ #popup:has(#memoryEditor){padding:14px}
 }

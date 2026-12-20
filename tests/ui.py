@@ -137,7 +137,7 @@ with sync_playwright() as pl:
   rows=[dict(id=str(i),repo='sycu8/'+repo,branch='main',private=0,archived=0,notes=repo) for i,repo in enumerate(['alpha','beta'],1)]
   p.route('**/api/agents',lambda r:r.fulfill(json=dict(ok=True,tasks=[])))
   p.route('**/api/projects',lambda r:r.fulfill(json=rows))
-  p.route('**/api/project',lambda r:r.fulfill(json=dict(project=rows[int(r.request.post_data_json['id'])-1],events=[])))
+  p.route('**/api/project',lambda r:r.fulfill(json=dict(project=rows[int(r.request.post_data_json['id'])-1],events=[],progress=dict(total=8,done=6,active=1,failed=1))))
   p.route('**/api/github',lambda r:r.fulfill(json=dict(sha='a'*40,base='main',paths=['README.md']) if r.request.post_data_json['method']=='tree' else dict(text='project code')))
   p.route('**/api/stream',lambda r:r.fulfill(content_type='application/x-ndjson',body='{"t":"answer '+r.request.post_data_json['project']+'"}\n{"done":true,"route":"GPT"}\n'))
   def select(repo):
@@ -167,6 +167,39 @@ with sync_playwright() as pl:
   select('beta')
   assert not p.input_value('#task') and 'answer 1' not in p.inner_text('#thread')
   p.click('#context [data-act=memory]')
+  assert "sycu8/beta" in p.inner_text("#brainView")
+  assert p.locator('#brainView .brainCard').count()==4
+  p.click('[aria-label="Add Goal"]')
+  assert p.input_value('#memKind')=='Goal'
+  p.click('#memCancel')
+  shared=dict(id='other',text='Validate every incoming document.',enabled=False,own=False)
+  def guide(r):
+   d=r.request.post_data_json
+   assert d['project']=='2'
+   if d['op']=='use':
+    assert d['id']=='other' and d['version']=='g1'
+    shared['enabled']=d['enabled']
+   if d['op']=='share':
+    assert d['reviewed'] and d['text']=='Check the queue retry limit.'
+    return r.fulfill(json=dict(version='g2',items=[shared,dict(id='mine',text=d['text'],own=True)]))
+   if d['op']=='revoke':
+    assert d['id']=='mine' and d['version']=='g2'
+   return r.fulfill(json=dict(version='g1',items=[shared]))
+  p.route('**/api/global-memory',guide)
+  p.click('#globalViewBtn')
+  p.click('#guideList button:has-text("Use in this project")')
+  p.wait_for_selector('#guideStatus:text("1 / 8")')
+  p.click('#guideList button:has-text("Disable")')
+  p.wait_for_selector('#guideStatus:text("0 / 8")')
+  p.click('#guideForm summary')
+  p.fill('#guideText','Check the queue retry limit.')
+  p.once('dialog',lambda d:d.accept())
+  p.click('#guideShare')
+  p.once('dialog',lambda d:d.accept())
+  p.click('#guideList button:has-text("Revoke")')
+  p.wait_for_selector('#guideList button:has-text("Revoke")',state='detached')
+  assert p.evaluate("document.querySelector('#popup').scrollWidth<=document.querySelector('#popup').clientWidth")
+  p.click("#localViewBtn")
   p.click('#conventions summary')
   assert p.input_value('#notes')=='beta'
   def store_memory(r):
@@ -181,6 +214,13 @@ with sync_playwright() as pl:
   p.fill('#memText','Store decisions in D1')
   p.click('#memSave')
   p.wait_for_selector('#memList summary:has-text("Saved")')
+  p.click('#memList summary')
+  p.click('#memList button:has-text("Prepare shared note")')
+  assert p.input_value('#guideText')=='Store decisions in D1'
+  p.click('#brainViewBtn')
+  assert 'Store decisions in D1' in p.inner_text('#brainView')
+  assert p.evaluate("document.querySelector('#popup').scrollWidth<=document.querySelector('#popup').clientWidth")
+  p.click('#localViewBtn')
   p.route('**/api/memory-timeline',lambda r:r.fulfill(json=dict(entries=[]) if 'target' in r.request.post_data_json else [dict(version='original',action='Starting point',count=0,created=0)]))
   p.click('#memTimeline > summary')
   p.click('#memVersions summary')

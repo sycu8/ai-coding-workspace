@@ -328,7 +328,7 @@ function sidebar() {
   if (state.project)
     $('#context').insertAdjacentHTML(
       'afterbegin',
-      '<button data-act="memory">' + icon('History') + 'Memory</button>',
+      '<button data-act="memory" title="Project Brain">' + icon('History') + 'Memory</button>',
     )
   if (state.project && !state.archived && !publicDemo && !busy) {
     const resume = resumable(state)
@@ -2212,13 +2212,14 @@ async function memory(latest = '') {
     events,
     vector,
     knowledge = { version: '', entries: [] },
+    progress,
   } = await api('project', { id: state.project })
   if (active !== state) return
   dialog(
-    'Memory · ' + escape(project.repo.split('/').pop()),
+    'Project Brain · ' + escape(project.repo.split('/').pop()),
     '<section id="memoryEditor"></section><details id="conventions"><summary>Project instructions</summary><label>Architecture and conventions<textarea id="notes" maxlength="4000" placeholder="Stack, deployment rules and scope…"></textarea></label><p>Notes and relevant history accompany prompts for this project only.</p><div class="row"><button class="primary" data-act="saveNotes">Save</button><button data-act="refreshRepo">Reload repository</button><button data-act="connect">PR settings</button></div></details><details><summary>Repository index</summary><article class="meter"><b>Vectorize memory</b><p id="vectorInfo"></p><p>Store up to 24 open file excerpts and 8 exchanges in D1 and send embeddings to Vectorize.</p><button data-act="indexFiles">Reindex</button><button data-act="forgetIndex">Clear index</button></article></details><p id="err"></p>',
   )
-  memoryEditor($('#memoryEditor'), api, project.id, knowledge, events, state.sha, latest)
+  memoryEditor($('#memoryEditor'), api, project, knowledge, events, state.sha, latest, progress)
   $('#notes').value = project.notes
   $('#vectorInfo').textContent = !vector?.enabled
     ? 'Disconnected'

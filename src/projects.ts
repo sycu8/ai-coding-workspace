@@ -1,3 +1,4 @@
+import { globalContext } from './global.ts'
 import { owner, ownsRepo } from './identity.ts'
 export type Project = {
   id: string
@@ -155,7 +156,11 @@ export async function enrich(db: D1Database, b: any, topic?: (s: string) => stri
   }
   const shared = ['orchestrator', 'crew'].includes(b.model)
   const cachedAsk = b.cache === true && b.mode === 'ask'
-  const [recent, record] = await Promise.all([events(db, p.id, 60), knowledge(db, p.id)])
+  const [recent, record, sharedNotes] = await Promise.all([
+    events(db, p.id, 60),
+    knowledge(db, p.id),
+    globalContext(db, p.id),
+  ])
   const past = recent
     .filter(
       (r) =>
@@ -171,7 +176,7 @@ export async function enrich(db: D1Database, b: any, topic?: (s: string) => stri
   b.memory = {
     repo: p.repo,
     commit: b.sha,
-    notes: [p.notes, relevantNotes(record.entries, words)].filter(Boolean).join('\n'),
+    notes: [p.notes, relevantNotes(record.entries, words), sharedNotes].filter(Boolean).join('\n'),
     history: past
       .sort((a, b) => score(b) - score(a))
       .slice(0, 3)
@@ -211,7 +216,7 @@ export function chooseFiles(paths: string[], task: string, loaded: string[]) {
 
 export type MemoryEntry = {
   id: string
-  kind: 'Architecture' | 'Decision' | 'Milestone'
+  kind: 'Goal' | 'Architecture' | 'Decision' | 'Milestone'
   text: string
   auto?: boolean
   pinned: boolean
@@ -262,7 +267,7 @@ export async function timeline(db: D1Database, b: any) {
   return rows.results
 }
 
-export async function updateKnowledge(db: D1Database, b: any, automated = false) {
+export async function updateKnowledge(db: D1Database, b: any, automated = false, retire: string[] = []) {
   const p = await project(db, b.project)
   const prev = await knowledge(db, p.id)
   const stale = 'Project memory changed. Reopen it before editing.'
@@ -288,9 +293,15 @@ export async function updateKnowledge(db: D1Database, b: any, automated = false)
       !b.text.trim() ||
       b.text.length > 600 ||
       secretPattern.test(b.text) ||
-      !['Architecture', 'Decision', 'Milestone'].includes(b.kind)
+      !['Goal', 'Architecture', 'Decision', 'Milestone'].includes(b.kind)
     )
       throw Error('Enter up to 600 characters without credentials.')
+    if (automated && retire.length) {
+      const prior = entries.length
+      entries = entries.filter((x) => !x.auto || !retire.includes(x.id))
+      if (entries.length < prior)
+        action = 'Clef 2 consolidated · ' + (prior - entries.length) + ' archived'
+    }
     if (i < 0 && entries.length >= 40) {
       const replace = entries.map((entry) => !!entry.auto).lastIndexOf(true)
       if (replace >= 0) entries.splice(replace, 1)
@@ -369,6 +380,7 @@ export async function curate(
   b: any,
   answer: string,
   choose: (state: string) => Promise<string>,
+  compare?: (current: string, previous: string[]) => Promise<string[]>,
 ) {
   if (!b.project || b.attachments || !answer || secretPattern.test(b.task + answer) || b.blocked)
     return false
@@ -399,27 +411,63 @@ export async function curate(
     if (before.entries.some((x) => x.text === candidates[k])) delete candidates[k]
   if (!Object.values(candidates).some(Boolean)) return false
   const key = await choose(JSON.stringify({ repo: p.repo, purpose: p.notes.slice(0, 360), candidates }))
-  if (!Object.hasOwn(candidates, key) || !candidates[key]) return false
-  for (let attempt = 0; attempt < 2; attempt++) {
-    const record = attempt ? await knowledge(db, p.id) : before
-    if (record.entries.some((x) => x.text === candidates[key])) return false
-    try {
-      await updateKnowledge(
-        db,
-        {
-          op: 'save',
-          project: p.id,
-          version: record.version,
-          text: candidates[key],
-          kind: key === 'outcome' ? 'Milestone' : 'Decision',
-          sha: b.sha,
-        },
-        true,
-      )
-      return true
-    } catch (e) {
-      if (!String(e).includes('memory changed')) return false
-    }
+  const selected = key === 'architecture' ? 'decision' : key
+  if (!Object.hasOwn(candidates, selected) || !candidates[selected]) return false
+  const text = candidates[selected]!
+  const kind =
+    key === 'architecture'
+      ? 'Architecture'
+      : key === 'outcome'
+        ? 'Milestone'
+        : key === 'goal'
+          ? 'Goal'
+          : 'Decision'
+  const normalize = (v: string) =>
+    v
+      .normalize('NFC')
+      .toLowerCase()
+      .replace(/[.!?]+$/, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+  if (before.entries.some((x) => normalize(x.text) === normalize(text))) return false
+  // Compare only related automatic excerpts. Never send manual notes to the reviewer.
+  const tokens = (v: string) => new Set(normalize(v).match(/[\p{L}\d_+-]{2,}/gu))
+  const words = tokens(text)
+  const similar = before.entries
+    .filter((x) => x.auto && x.kind !== 'Milestone' && kind !== 'Milestone')
+    .map((x) => ({ x, n: [...tokens(x.text)].filter((w) => words.has(w)).length }))
+    .filter((x) => x.n >= 2)
+    .sort((a, b) => b.n - a.n)
+    .slice(0, 4)
+    .map((r) => r.x)
+  let retire: string[] = []
+  if (similar.length && compare) {
+    const results = await compare(
+      text,
+      similar.map((x) => x.text),
+    )
+    if (
+      results.length !== similar.length ||
+      results.some((result) => !['superseded', 'merge', 'keep_old', 'separate'].includes(result))
+    )
+      return false
+    if (results.includes('keep_old')) return false
+    retire = similar
+      .filter((_, i) => results[i] === 'superseded' || results[i] === 'merge')
+      .map((x) => x.id)
   }
-  return false
+  // A late response must never overwrite a newer decision, edit or restore.
+  try {
+    await updateKnowledge(
+      db,
+      { op: 'save', project: p.id, version: before.version, text, kind, sha: b.sha },
+      true,
+      retire,
+    )
+    return true
+  } catch (e) {
+    if (String(e).includes('memory changed') || String(e).includes('before adding more than 40'))
+      return false
+    throw e
+  }
 }

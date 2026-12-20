@@ -1,15 +1,27 @@
-export function memoryEditor(root, api, project, record, events, sha, latest) {
-  root.innerHTML = `<div class="memHead"><b>Long-term memory</b><small id="memCount"></small></div>
- <p>Always on · Every project chat and Agent prompt includes all saved entries. Clef 2 selects durable excerpts after completion. Review or delete them here.</p>
+import { brain } from './brain'
+export function memoryEditor(root, api, info, record, events, sha, latest, progress) {
+  const project = info.id
+  root.innerHTML = `<div id="brainTabs" role="group" aria-label="Project Brain views"></div>
+ <div id="brainView"></div>
+ <div id="globalView" hidden>
+ <div class="memHead"><b>Global Memory</b><button id="guideRefresh">Refresh</button></div>
+ <p>Only reviewed technical notes from public repositories can be shared. Enable each note separately to include it in this project’s prompts. Shared notes may reach your selected model provider.</p>
+ <details id="guideForm"><summary>Share a technical note</summary>
+ <p>Write a general rule. Omit project names, links, personal data and credentials. Sharing creates a separate workspace note.</p>
+ <textarea id="guideText" rows="3" aria-label="Technical note" maxlength="320" placeholder="For example, make retries safe by using idempotent writes."></textarea>
+ <button id="guideShare" class="primary">Review and share</button></details>
+ <p role="status" id="guideStatus"></p><div id="guideList"></div></div>
+ <div id="localView" hidden><div class="memHead"><b>Long-term memory</b><small id="memCount"></small></div>
+ <p>Always on · Every project chat and Agent prompt includes all saved entries. Clef 2 consolidates related automatic entries after completion. Manual notes stay protected. Restore previous entries from the timeline.</p>
  <div id="memList"></div>
  <details id="memForm"><summary>Add a memory</summary>
- <select aria-label="Memory type" id="memKind"><option>Decision</option><option>Architecture</option><option>Milestone</option></select>
+ <select aria-label="Memory type" id="memKind"><option>Decision</option><option>Architecture</option><option>Milestone</option><option>Goal</option></select>
  <textarea id="memText" maxlength="600" rows="4" placeholder="What should future tasks remember?"></textarea>
 
  <div class="row"><button id="memSave" class="primary">Save entry</button><button id="memCancel">Cancel</button></div></details>
  <p role="status" id="memStatus"></p>
  <details id="memTimeline"><summary>Memory timeline</summary><p>Preview or restore the last 30 versions. Removed entries remain in older versions.</p><div id="memVersions"></div></details>
- <details id="memHistory"><summary>Project history</summary><input type="search" maxlength="100" placeholder="Search all tasks and answers" aria-label="Search project history" id="memQuery"><div id="memEvents"></div></details>`
+ <details id="memHistory"><summary>Project history</summary><input type="search" maxlength="100" placeholder="Search all tasks and answers" aria-label="Search project history" id="memQuery"><div id="memEvents"></div></details></div>`
   const $ = (id) => root.querySelector('#' + id)
   const form = $('memForm'),
     text = $('memText'),
@@ -24,6 +36,7 @@ export function memoryEditor(root, api, project, record, events, sha, latest) {
     parent.append(node)
     return node
   }
+  const dashboard = brain(root, api, info, progress, events, edit)
   function edit(entry) {
     editing = entry?.id
     text.value = entry?.text || ''
@@ -54,6 +67,7 @@ export function memoryEditor(root, api, project, record, events, sha, latest) {
     }
   }
   function draw() {
+    dashboard.draw(record.entries)
     list.replaceChildren()
     $('memCount').textContent = record.entries.length + ' / 40'
     for (const item of record.entries) {
@@ -66,6 +80,14 @@ export function memoryEditor(root, api, project, record, events, sha, latest) {
       el(row, 'p', item.text)
       el(row, 'small', new Date(item.created).toLocaleString() + ' · ' + item.sha.slice(0, 8))
       el(row, 'button', 'Edit').onclick = () => edit(item)
+      if (
+        !info.private &&
+        !info.archived &&
+        !item.auto &&
+        ['Architecture', 'Decision'].includes(item.kind)
+      ) {
+        el(row, 'button', 'Prepare shared note').onclick = () => dashboard.prepare(item.text)
+      }
       el(row, 'button', 'Delete').onclick = () => {
         if (confirm('Remove this entry from active memory? Older versions still contain it.'))
           change({ op: 'delete', id: item.id })
@@ -162,5 +184,8 @@ export function memoryEditor(root, api, project, record, events, sha, latest) {
   }
   draw()
   history(events)
-  if (latest) edit({ text: latest.slice(0, 600) })
+  if (latest) {
+    dashboard.select('localView')
+    edit({ text: latest.slice(0, 600) })
+  }
 }
