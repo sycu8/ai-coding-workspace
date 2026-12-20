@@ -1,3 +1,9 @@
+# Orange Code v1.17.0
+
+- Save up to eight browser steps per project. Check input, clicks, visibility and checked states at four viewport widths.
+- Automatically try a search field and native toggle when available. Use fixed sample data and keep external requests blocked.
+- Identify failed steps in Activity. Require a complete pass before creating UI drafts, including after a repair.
+
 # Orange Code v1.16.0
 
 - Let Clef 2 split complex, independent edits across up to ten specialists. A coordinator tests and reviews the combined patch.
