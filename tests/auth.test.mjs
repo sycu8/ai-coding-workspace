@@ -51,6 +51,10 @@ test('Worker Access JWT, origin and isolation', async () => {
          if(!JSON.stringify(query).includes('notes')) throw Error('no draft')
          return Response.json({choices:[{message:{content:JSON.stringify({notes:{title:'text',count:'integer'}})}}]})
        }
+       if(query.messages?.[1]?.content.includes('Attachment test')){
+         const content=JSON.parse(query.messages[1].content)
+         if(content.projectMemory||!Object.values(content.files).includes('DAISY')||!Object.values(content.files).includes('ORCHID'))throw Error('Missing reference or unrelated project memory')
+       }
        if(!headers.Authorization.startsWith(provider==='openai'?'Bearer sk-':'Bearer xai-')) throw Error('missing key')
        if(provider==='openai')return new Response('',{status:429})
        return new Response('data: {"choices":[{"delta":{"content":"OK"}}],"usage":{"prompt_tokens":12,"completion_tokens":2}}\\n\\ndata: [DONE]\\n\\n')
@@ -446,6 +450,32 @@ test('Worker Access JWT, origin and isolation', async () => {
     )
     assert.equal((await (await library('delete', { project: '11', id })).json()).deleted, true)
     assert.equal((await library('get', { project: '11', id })).status, 400)
+    const attached = {
+      project: '11',
+      repo: 'sycu8/demo',
+      sha: 'a'.repeat(40),
+      task: 'Attachment test',
+      mode: 'ask',
+      history: '',
+      model: 'grok',
+      test: '',
+      files: {},
+      focus: '',
+      cache: true,
+      semantic: true,
+      attachments: [
+        { name: 'one.txt', text: 'DAISY' },
+        { name: 'two.csv', text: 'ORCHID' },
+      ],
+    }
+    assert.equal((await post('run', { ...attached, mode: 'edit' })).status, 400)
+    assert.equal((await post('stream', { ...attached, attachments: [] })).status, 400)
+    const attachedResult = await post('stream', attached)
+    assert.match(await attachedResult.text(), /OK/)
+    assert.deepEqual(
+      await (await post('project-history', { project: '11', query: 'Attachment test' })).json(),
+      [],
+    )
     const entry = { project: '11', version: '', op: 'save', kind: 'Decision', text: 'Keep tests small' }
     const stored = await (await post('knowledge', entry)).json()
     assert.equal(stored.entries[0].text, entry.text)

@@ -1,3 +1,4 @@
+import { attachmentTray, readBatch, audiovisual } from './attachments'
 import { intent } from './intent'
 import { commands } from './commands'
 import { memoryEditor } from './memory'
@@ -410,6 +411,7 @@ function chat() {
   el.scrollTop = t.length || busy ? el.scrollHeight : 0
   $('#send').innerHTML = icon(busy ? 'Square' : 'ArrowUp')
   $('#send').title = busy ? 'Stop' : 'Send'
+  tray?.draw()
   routeDraft()
   sidebar()
 }
@@ -702,9 +704,8 @@ async function workspaceDigest(files) {
   const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(files)))
   return Array.from(new Uint8Array(hash), (n) => n.toString(16).padStart(2, '0')).join('')
 }
-async function ask(body) {
+async function ask(body, start) {
   controller = new AbortController()
-  const start = performance.now()
   let answer = '',
     first,
     model
@@ -745,6 +746,7 @@ async function ask(body) {
       }
     }
     if (!model || !answer) throw Error('Incomplete response.')
+    if (body.attachments) tray.clear()
     thread().push({
       text: answer,
       meta:
@@ -769,7 +771,7 @@ async function ask(body) {
 function routeDraft() {
   if (publicDemo) return 'ask'
   const draft = $('#task').value
-  const route = override || busy ? mode : intent(draft)
+  const route = !busy && tray?.list().length ? 'ask' : override || busy ? mode : intent(draft)
   if (!busy) mode = route === 'edit' ? 'edit' : 'ask'
   const label = {
     ask: 'Ask',
@@ -799,6 +801,7 @@ function routeDraft() {
   return route
 }
 async function send() {
+  if (reading) return
   if (busy) {
     controller?.abort()
     if (state.job) await api('job', { id: state.job.id, cancel: true })
@@ -807,6 +810,32 @@ async function send() {
   let task = $('#task').value.trim()
   if (!task) return $('#task').focus()
   const route = routeDraft()
+  const started = performance.now()
+  const pending = tray?.list() || []
+  let attachments
+  if (pending.length) {
+    if (pending.some(audiovisual))
+      return toast('Open each media item in AI Studio and remove it before sending.')
+    const source = state,
+      threadAtStart = thread()
+    reading = true
+    $('#send').disabled = true
+    try {
+      attachments = await readBatch(pending)
+      if (
+        state !== source ||
+        thread() !== threadAtStart ||
+        task !== $('#task').value.trim() ||
+        pending !== tray.list()
+      )
+        return toast('Draft changed. Send again.')
+    } catch (e) {
+      return toast(e.message)
+    } finally {
+      reading = false
+      $('#send').disabled = false
+    }
+  }
   if (route === 'research' || route === 'deep') {
     if (task.length > 3000) return toast('Shorten the private question to 3,000 characters.')
     openResearch(dialog, popup, api, state.project, route === 'deep' ? 'deep' : 'auto')
@@ -852,7 +881,7 @@ async function send() {
   $('#task').style.height = ''
   chat()
   try {
-    if (state.repo && !state.project) {
+    if (!attachments && state.repo && !state.project) {
       const row = (await api('projects')).find((p) => p.repo.toLowerCase() === state.repo.toLowerCase())
       if (row) {
         state.project = row.id
@@ -860,7 +889,7 @@ async function send() {
         state.repo = row.repo
       }
     }
-    if (state.project && state.sha) {
+    if (!attachments && state.project && state.sha) {
       const extra = chooseFiles(state.paths, task, Object.keys(state.files))
       const more = await Promise.all(
         extra.map(async (path) => [
@@ -895,7 +924,9 @@ async function send() {
       semantic: !!state.semantic,
       compact: state.compact !== false,
       workspaceDigest:
-        state.cache && mode === 'ask' && !history ? await workspaceDigest(state.files) : undefined,
+        !attachments && state.cache && mode === 'ask' && !history
+          ? await workspaceDigest(state.files)
+          : undefined,
       scope: state.name,
       project: state.project,
       repo: state.repo,
@@ -909,8 +940,10 @@ async function send() {
       test: state.test || '',
     }
     if (mode === 'ask') {
-      payload.files = context(state.files, state.focus, task)
-      return await ask(payload)
+      if (attachments) {
+        Object.assign(payload, { attachments, files: {}, focus: '', cache: false, semantic: false })
+      } else payload.files = context(state.files, state.focus, task)
+      return await ask(payload, started)
     }
     const { id } = await api('run', payload)
     state.job = { id, before, inferredEdit }
@@ -1987,12 +2020,15 @@ const actions = {
   send,
   pr: createPR,
   mode: () => {
+    if (busy || reading || tray?.list().length)
+      return toast('Finish the current request or remove attachments first.')
     const route = $('#mode').dataset.route
     mode = route === 'ask' ? 'edit' : 'ask'
     override = true
     chat()
   },
   new: () => {
+    tray?.clear()
     override = false
     if (thread().length) {
       state.threads.push([])
@@ -2009,8 +2045,12 @@ const actions = {
   upload: () =>
     dialog(
       'Attach',
-      '<button class="primary" data-act="media">Images, video, audio and OCR</button> <button data-act="autoWeb">Standard research</button> <button data-act="deepResearch">Deep Research</button> <button data-act="researchLibrary">Library</button> <button data-act="codeFiles">Source file</button> <button data-act="documents">Documents, Figma and voice</button><p>Drop a video or paste an image into chat.</p>',
+      '<button class="primary" data-act="attach">Attach files</button> <button data-act="media">Images, video, audio and OCR</button> <button data-act="autoWeb">Standard research</button> <button data-act="deepResearch">Deep Research</button> <button data-act="researchLibrary">Library</button> <button data-act="codeFiles">Import code into workspace</button> <button data-act="documents">Documents, Figma and voice</button><p>Drop or paste up to five files in chat. Send text, code and documents as read-only context. Open media individually.</p>',
     ),
+  attach: () => {
+    popup.close()
+    $('#attachPicker').click()
+  },
   codeFiles: () => {
     popup.close()
     $('#upload').click()
@@ -2254,17 +2294,19 @@ document.onkeydown = (e) => {
     if (!busy) actions[e.key === 'k' ? 'new' : 'download']()
   }
 }
-for (const type of ['drop', 'paste'])
-  $('#task').addEventListener(type, (e) => {
-    const f = (e.clipboardData || e.dataTransfer)?.files?.[0]
-    if (f && /^(image|video|audio)\//.test(f.type)) {
-      e.preventDefault()
-      media(f)
-    }
-  })
-$('#task').ondragover = (e) => {
-  if (e.dataTransfer.types.includes('Files')) e.preventDefault()
-}
+let reading = false
+const tray = publicDemo
+  ? null
+  : attachmentTray({
+      root: $('#attachments'),
+      composer: $('#composer'),
+      picker: $('#attachPicker'),
+      current: thread,
+      busy: () => busy || reading,
+      notify: toast,
+      media,
+      refresh: routeDraft,
+    })
 $('#upload').onchange = async (e) => {
   try {
     for (const file of e.target.files) {

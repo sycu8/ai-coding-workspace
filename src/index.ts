@@ -1,3 +1,4 @@
+import { references } from './references'
 import { library } from './research-library'
 import { research } from './research'
 import { liveSearch } from './live-search'
@@ -213,16 +214,18 @@ async function generate(e: Env, b: any, stream = false, deferTests = false): Pro
   let model = b.model,
     route = 'manual',
     clefUsage: any = null
-  const keys = (
-    await e.DB.prepare("SELECT key FROM settings WHERE key IN ('key-astra','key-grok')").all<{
-      key: string
-    }>()
-  ).results.map((r) => r.key.slice(4))
+  const workersOnly = ['workers', 'glm', 'granite'].includes(model)
+  const keys: string[] = workersOnly
+    ? []
+    : (
+        await e.DB.prepare("SELECT key FROM settings WHERE key IN ('key-astra','key-grok')").all<{
+          key: string
+        }>()
+      ).results.map((r) => r.key.slice(4))
   const start = Date.now()
   let complexity = 'unknown'
-  const workersOnly = ['workers', 'glm', 'granite'].includes(model)
   if (model === 'workers') {
-    model = localRoute(mode, task, !!b.repo || !!b.project)
+    model = localRoute(mode, task, !!b.repo || !!b.project || !!b.attachments)
     route = 'Workers AI'
   } else if (model === 'auto' && saving) {
     model = 'gemma'
@@ -284,7 +287,10 @@ async function generate(e: Env, b: any, stream = false, deferTests = false): Pro
   if (!['glm', 'granite', 'gemma', 'grok', 'astra'].includes(model)) throw Error('Invalid model.')
   const limit = saving ? 3600 : mode === 'plan' && complexity === 'simple' ? 3800 : 9500
   const related: string[][] = (b.memory?.related || []).slice(0, saving ? 1 : 2)
-  const chunks = context(files, focus, task, limit - related.reduce((sum, [, v]) => sum + v.length, 0))
+  const chunks =
+    stream && b.attachments
+      ? references(b.attachments, Math.min(limit, 8000))
+      : context(files, focus, task, limit - related.reduce((sum, [, v]) => sum + v.length, 0))
   const evidence = related.filter(([path, excerpt]) => !chunks[path]?.includes(excerpt))
   if (evidence.length) route += ' · Vectorize ×' + evidence.length
   if (
@@ -306,7 +312,8 @@ async function generate(e: Env, b: any, stream = false, deferTests = false): Pro
               : ' Explain and cite file names. No edits.')
   if (secretPattern.test(JSON.stringify([b.plan, b.patch, b.memory, chunks])))
     throw Error('Possible secret in context.')
-  const casual = b.model === 'workers' && model === 'granite' && !b.project && !b.repo && !b.history
+  const casual =
+    !b.attachments && b.model === 'workers' && model === 'granite' && !b.project && !b.repo && !b.history
   const payload = {
     focus,
     files: casual ? {} : chunks,
@@ -459,8 +466,9 @@ async function generate(e: Env, b: any, stream = false, deferTests = false): Pro
           },
           async flush(c) {
             emit(rest, c)
-            if (finished && b.project) await saveAnswer(e.DB, b, answer, usage, model).catch(() => {})
-            if (finished && b.project)
+            if (finished && b.project && !b.attachments)
+              await saveAnswer(e.DB, b, answer, usage, model).catch(() => {})
+            if (finished && b.project && !b.attachments)
               await remember(
                 e.DB,
                 b,
@@ -1485,6 +1493,14 @@ export default {
         b.historySaved = rawHistory.length - b.history.length
         if (b.publish && b.mode !== 'edit') throw Error('Only agents can create PRs.')
         await enrich(e.DB, b)
+        if (b.attachments !== undefined) {
+          if (u.pathname !== '/api/stream' || b.mode !== 'ask' || Object.keys(b.files).length)
+            throw Error('Attachments are read-only.')
+          references(b.attachments, 8000)
+          b.cache = false
+          b.semantic = false
+          b.memory = undefined
+        }
         if (b.model === 'crew') {
           const repo = await project(e.DB, b.project)
           if (repo.archived || repo.branch !== b.base || secretPattern.test(JSON.stringify(b.files)))
@@ -1528,7 +1544,7 @@ export default {
             }
           }
         }
-        await recall(e, b, meter).catch(() => {})
+        if (!b.attachments) await recall(e, b, meter).catch(() => {})
         if (u.pathname === '/api/stream') {
           if (b.mode !== 'ask' || b.publish) throw Error('Invalid mode.')
           return (await generate(e, b, true)) as Response

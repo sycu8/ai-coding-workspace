@@ -137,6 +137,14 @@ Press **Ctrl/⌘ + Shift + P** or open the search icon to find a command or a fi
 
 Switch projects from the repository name. Each open project keeps its draft, selected model, mode, terminal output and editor tab in this browser session. Save edits before reloading or signing out.
 
+## Attach files in chat
+
+Drop files into the composer, paste from the clipboard, or choose **+ → Attach files**. Remove individual files with ×. Attach up to five items per draft. Code and UTF-8 text files can be up to 55 KB each. PDF, DOCX, XLSX and CSV files can be up to 8 MB each. Documents are extracted on the Worker after you press Send. The selected model receives excerpts, the question and recent chat context. Use a new conversation to avoid sending earlier turns.
+
+Requests with attachments use read-only Ask. The app divides 8,000 characters across the files, or 3,600 in savings mode. Longer texts are shortened from the end. For longer document comparisons use Standard or Deep research. Media opens in AI Studio for individual review. Remove media from a mixed batch before sending the text files.
+
+Attachment requests skip repository retrieval, project history writes and response caching. Usage is metered. The original files stay out of the repository and browser session storage. Answers can quote the files and remain in the conversation. To edit code, choose **+ → Import code into workspace** separately.
+
 ## Smart Composer
 
 Start a request with an English or Vietnamese instruction. The composer uses local rules to suggest a route without a model call. Try “Plan a migration”, “Fix the failing tests”, “Research Workers AI” or “OCR this image”. Tap the mode label to override the suggestion. Ambiguous requests default to Ask.
