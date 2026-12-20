@@ -1,3 +1,4 @@
+import { agentPrefs, parseFlow, type FlowStep } from './flow'
 import { documentFor, measureUI, previewGate } from './preview'
 import { parallelEdit } from './parallel'
 import { refreshApproved } from './approved'
@@ -760,6 +761,7 @@ async function browserCheck(
   step: (stage: string) => Promise<void>,
   repair = true,
 ) {
+  let flow: FlowStep[] | undefined
   return previewGate(
     b,
     edit,
@@ -770,12 +772,15 @@ async function browserCheck(
         if (built.exit !== 0 || !built.html) throw Error('Preview build failed.')
         return built.html
       })
-      return measureUI(e.BROWSER, html)
+      // Pin the same owner-defined assertions across the initial check and any repair.
+      flow ??= parseFlow(b.project ? ((await agentPrefs(e.DB, b.project, b.repo))?.flow ?? '') : '')
+      return measureUI(e.BROWSER, html, flow)
     },
     step,
     repair
       ? async (files, report) => {
           const paths = Object.keys(edit.updated)
+          const checks = flow?.map(({ action, id }) => action + ' #' + id).join(', ')
           return generate(
             e,
             {
@@ -787,7 +792,8 @@ async function browserCheck(
               sourcePaths: paths.slice(0, 10),
               plan:
                 'Repair only these measured UI defects in the changed UI files. Preserve content and functionality. Do not hide controls or change tests. ' +
-                report,
+                report +
+                (checks ? ' Required browser steps in order: ' + checks : ''),
             },
             false,
             true,
@@ -801,14 +807,15 @@ async function checkManualDraft(e: Env, b: any) {
   const changes = clean(b.changes)
   const files = clean({ ...clean(b.previewFiles || {}), ...changes })
   const edit = { updated: changes, summary: '' }
-  if (!(await browserCheck(e, { files }, edit, async () => {}, false))) throw Error(edit.summary.trim())
+  if (!(await browserCheck(e, { files, project: b.project, repo: b.repo }, edit, async () => {}, false)))
+    throw Error(edit.summary.trim())
 }
 
-async function retestLayout(e: Env, b: any, edit: any, step: (s: string) => Promise<void>) {
+async function retestUI(e: Env, b: any, edit: any, step: (s: string) => Promise<void>) {
   if (!edit.previewRepaired) return
   edit.test = null
   if (!b.test?.trim()) return
-  await step('Retesting repaired layout')
+  await step('Retesting repaired UI')
   edit.test = await runShell(e, clean({ ...b.files, ...edit.updated }), b.test).catch(() => ({
     exit: 1,
     stdout: 'Sandbox test unavailable.',
@@ -823,7 +830,7 @@ async function team(e: Env, b: any, checkpoint: (s: string) => Promise<void>, id
     const result = await generate(e, b, false, false, undefined, undefined, checkpoint)
     if (b.project && b.mode === 'edit' && Object.keys(result.updated).length) {
       await browserCheck(e, b, result, checkpoint)
-      await retestLayout(e, b, result, checkpoint)
+      await retestUI(e, b, result, checkpoint)
     }
     return result
   }
@@ -973,9 +980,9 @@ async function team(e: Env, b: any, checkpoint: (s: string) => Promise<void>, id
       delete edit.edits
       return edit
     }
-    await retestLayout(e, b, edit, checkpoint)
+    await retestUI(e, b, edit, checkpoint)
     if (edit.previewRepaired && b.model === 'auto') {
-      await checkpoint('Rechecking repaired layout · Clef 2')
+      await checkpoint('Rechecking repaired UI · Clef 2')
       const verdict = await evaluate(
         e,
         b,
@@ -1862,6 +1869,7 @@ export default {
         if (p.archived || p.repo !== b.repo || !/^[0-9a-f]{40}$/.test(b.sha))
           throw Error('Refresh the project first.')
         const key = 'agentPrefs:' + p.id
+        const saved = await agentPrefs(e.DB, p.id, p.repo)
         if (b.settings !== undefined) {
           const { test, autoPR } = b.settings
           if (
@@ -1871,15 +1879,13 @@ export default {
             typeof autoPR !== 'boolean'
           )
             throw Error('Check your test command. Never include credentials.')
+          const flow = b.settings.flow === undefined ? (saved?.flow ?? '') : b.settings.flow
+          parseFlow(flow)
           await e.DB.prepare('INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)')
-            .bind(key, JSON.stringify({ repo: p.repo, test: test.trim(), autoPR }))
+            .bind(key, JSON.stringify({ repo: p.repo, test: test.trim(), autoPR, flow: flow.trim() }))
             .run()
-          return json({ ok: true })
+          return json({ ok: true, flow: flow.trim() })
         }
-        const prefs = await e.DB.prepare('SELECT value FROM settings WHERE key=?')
-          .bind(key)
-          .first<{ value: string }>()
-        const saved = JSON.parse(prefs?.value || '{}')
         const offset = b.offset ?? 0
         if (!Number.isSafeInteger(offset) || offset < 0) throw Error('Invalid task page.')
         const lookup = b.checkpointId
@@ -1909,7 +1915,7 @@ export default {
         return json({
           tasks: tasks.results.slice(0, 20),
           more: tasks.results.length > 20,
-          settings: saved.repo === p.repo ? { test: saved.test, autoPR: saved.autoPR } : null,
+          settings: saved,
         })
       }
       if (u.pathname === '/api/project') {

@@ -11,12 +11,15 @@ with sync_playwright() as pw:
   initial=dict(project='8',name='example',repo='org/example',sha='a'*40,base='main',paths=['app.tsx'],files={},baseFiles={},threads=[[]],current=0,focus='',test='')
   page.add_init_script("sessionStorage.setItem('orange-code-v1',sessionStorage.getItem('fixture')||"+json.dumps(json.dumps(initial))+")")
   runs,prs,errors,asks=[],[],[],[]
+  settings=[]
   page.on('pageerror',lambda e:errors.append(str(e)))
   def api(r):
    path=r.request.url.split('/')[-1]
    data=r.request.post_data_json if r.request.method=='POST' else {}
    if path=='intent':return r.fulfill(json=dict(mode='edit'))
-   if path=='agents':return r.fulfill(json=dict(ok=True,tasks=[]))
+   if path=='agents':
+    if 'settings' in data: settings.append(data['settings'])
+    return r.fulfill(json=dict(ok=True,tasks=[]))
    if path=='status':return r.fulfill(json=dict(local=True,github=True,user='example',models=['auto','workers','grok','astra']))
    if path=='stream':
     asks.append(data)
@@ -63,9 +66,14 @@ with sync_playwright() as pw:
    assert runs[i]['files']['app.tsx']=='change '+str(i) and not runs[i]['publish']
   assert not asks and not prs
   page.click('#context [data-act=pr]')
+  page.click('#flowSettings summary')
+  flow='click #show\nvisible #panel'
+  page.fill('#draftFlow',flow)
+  assert page.locator('#flowSettings').evaluate('el=>el.scrollWidth<=el.clientWidth+1')
   page.fill('#draftTest','false')
   page.click('#draftSubmit')
   page.wait_for_selector('#draftError:text("Tests failed")')
+  assert settings[-1]['flow']==flow
   assert not prs
   page.fill('#draftTest','test -s app.tsx')
   page.click('#draftSubmit')
@@ -101,7 +109,7 @@ with sync_playwright() as pw:
   second.set_default_timeout(6000)
   second.add_init_script("sessionStorage.setItem('orange-code-v1',"+json.dumps(json.dumps(initial))+")")
   second.route('**/api/**',api)
-  second.route('**/api/agents',lambda r:r.fulfill(json=dict(settings=dict(autoPR=True,test='npm test'),tasks=[dict(id='cloud-run',state='done',created=1000,goal=goal)])))
+  second.route('**/api/agents',lambda r:r.fulfill(json=dict(settings=dict(autoPR=True,test='npm test',flow=settings[0]['flow']),tasks=[dict(id='cloud-run',state='done',created=1000,goal=goal)])))
   second.route('**/api/resume',lambda r:r.fulfill(json=dict(parentId='cloud-run',model='workers',goal=goal,summary='Mobile patch ready',updated={'app.tsx':'from mobile'},test=0)))
   second.goto('http://127.0.0.1:4118')
   second.click('#context [data-act=agents]')
@@ -109,6 +117,9 @@ with sync_playwright() as pw:
   second.click('#remoteTasks button')
   second.wait_for_selector('#thread :text("Mobile patch ready")')
   assert len(runs)==5
+  second.click('#context [data-act=pr]')
+  assert second.input_value('#draftFlow')==flow and second.is_visible('#draftFlow')
+  second.keyboard.press('Escape')
   second.fill('#task','Improve the mobile menu too')
   second.once('dialog',lambda d:d.accept())
   second.click('#context [data-act=continueAgent]')

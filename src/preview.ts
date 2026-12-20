@@ -1,3 +1,4 @@
+import { type FlowStep } from './flow.ts'
 import { clean, type Files } from './core.ts'
 import { secretPattern } from './projects.ts'
 
@@ -21,13 +22,16 @@ export function touchesUI(files: Files, changes: Files) {
 type Step = (stage: string) => Promise<void>
 type Browser = Pick<BrowserRun, 'quickAction'>
 type Build = (files: Files) => Promise<string>
-type Finding = { width: number; issues: string[] }
+type Finding = { width: number; issues: string[]; count: number; configured: boolean }
 const codes = [
   'empty page',
   'horizontal overflow',
   'clipped control',
   'overlapping controls',
   'script error',
+  'flow failed',
+  'search input rejected',
+  'toggle did not change',
 ]
 const policy =
   "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'; connect-src 'none'; object-src 'none'"
@@ -100,7 +104,7 @@ export async function documentFor(files: Files, changes: Files, build: Build) {
 
 // The outer page owns the result. The sample runs in a separate opaque origin.
 // Do not export arbitrary page text, URLs, HTML or console output to the model.
-export function fixture(html: string, width: number) {
+export function fixture(html: string, width: number, flow: FlowStep[] = []) {
   const key = crypto.randomUUID()
   const probe = `<script>(function(){
     const key=${JSON.stringify(key)}, send=parent.postMessage.bind(parent);
@@ -108,23 +112,102 @@ export function fixture(html: string, width: number) {
     addEventListener('error',()=>flags.add(4));
     addEventListener('unhandledrejection',()=>flags.add(4));
     document.currentScript.remove();
-    addEventListener('load',()=>setTimeout(()=>{
-      const doc=document.documentElement, body=document.body;
-      if(!body || !(body.innerText.trim() || body.querySelector('svg,canvas,img,input,video')))flags.add(0);
-      if(doc.scrollWidth>innerWidth+2)flags.add(1);
-      const rects=[];
-      for(const el of Array.from(document.querySelectorAll('button,input,select,textarea,a[href],[role=button]')).slice(0,100)){
-        const r=el.getBoundingClientRect(),s=getComputedStyle(el);
-        if(!r.width||!r.height||s.visibility==='hidden'||s.opacity==='0'||r.bottom<=0||r.top>=innerHeight)continue;
-        if(r.left < -2||r.right>innerWidth+2 || (el.matches('button,[role=button]')&&el.scrollWidth>el.clientWidth+2&&s.overflowX==='hidden')) flags.add(2);
-        for(const [other,o] of rects){
-          if(other.contains(el)||el.contains(other))continue;
-          const overlap=Math.max(0,Math.min(r.right,o.right)-Math.max(r.left,o.left))*Math.max(0,Math.min(r.bottom,o.bottom)-Math.max(r.top,o.top));
-          if(overlap>0.3*Math.min(o.width*o.height,r.width*r.height)) flags.add(3);
+    addEventListener('load',()=>setTimeout(async()=>{
+      function inspect(){
+        const doc=document.documentElement, body=document.body;
+        if(!body || !(body.innerText.trim() || body.querySelector('svg,canvas,img,input,video')))flags.add(0);
+        if(doc.scrollWidth>innerWidth+2)flags.add(1);
+        const rects=[];
+        for(const el of Array.from(document.querySelectorAll('button,input,select,textarea,a[href],[role=button]')).slice(0,100)){
+          const r=el.getBoundingClientRect(),s=getComputedStyle(el);
+          if(!r.width||!r.height||s.visibility==='hidden'||s.opacity==='0'||r.bottom<=0||r.top>=innerHeight)continue;
+          if(r.left < -2||r.right>innerWidth+2 || (el.matches('button,[role=button]')&&el.scrollWidth>el.clientWidth+2&&s.overflowX==='hidden')) flags.add(2);
+          for(const [other,o] of rects){
+            if(other.contains(el)||el.contains(other))continue;
+            const overlap=Math.max(0,Math.min(r.right,o.right)-Math.max(r.left,o.left))*Math.max(0,Math.min(r.bottom,o.bottom)-Math.max(r.top,o.top));
+            if(overlap>0.3*Math.min(o.width*o.height,r.width*r.height)) flags.add(3);
+          }
+          rects.push([el,r]);
         }
-        rects.push([el,r]);
       }
-      send({key,width:innerWidth,flags:[...flags]},'*')
+      inspect();
+      const steps=${JSON.stringify(flow)};
+      const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+      const visible=el=>!!(el && el.getClientRects().length && el.getBoundingClientRect().width && el.getBoundingClientRect().height &&
+        el.checkVisibility({opacityProperty:true,visibilityProperty:true}));
+      const writable=el=>el instanceof HTMLInputElement && ['text','search','email'].includes(el.type) &&
+        !el.readOnly && !el.autocomplete.match(/password|cc-|one-time|username/i);
+      const enabled=el=>visible(el) && !el.closest('a, [inert], [aria-disabled=true]') && !el.matches(':disabled');
+      function reachable(el){
+        if(!enabled(el))return false;
+        el.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'});
+        const r=el.getBoundingClientRect();
+        return el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+      }
+      async function fill(el){
+        if(!writable(el)||!reachable(el))return false;
+        const value=el.type==='email'?'preview@example.invalid':'Orange';
+        el.focus();
+        const set=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set;
+        set.call(el,value);
+        el.dispatchEvent(new InputEvent('input',{bubbles:true,data:value,inputType:'insertText'}));
+        el.dispatchEvent(new Event('change',{bubbles:true}));
+        el.blur();
+        await wait(100);
+        return el.isConnected && el.value===value;
+      }
+      async function click(el){
+        if(!reachable(el)||!(el.matches('summary,input[type=checkbox],input[type=radio]') ||
+          (el instanceof HTMLButtonElement && (el.type==='button'||!el.form))))return false;
+        el.focus();
+        el.click();
+        await wait(100);
+        return true;
+      }
+      async function run({action,id}){
+        for(let i=0;i<8;i++){
+          const matches=document.querySelectorAll('[id="'+id+'"]');
+          if(matches.length>1)return false;
+          const el=matches[0];
+          if(action==='hidden' && el && !visible(el))return true;
+          if(visible(el)){
+            if(action==='visible')return true;
+            if(action==='fill' && enabled(el))return fill(el);
+            if(action==='click' && enabled(el))return click(el);
+            if((action==='checked'||action==='unchecked') && el.matches('input[type=checkbox],input[type=radio]') &&
+              el.checked===(action==='checked'))return true;
+          }
+          await wait(45);
+        }
+        return false;
+      }
+      let count=0;
+      if(steps.length){
+        for(const step of steps){
+          if(!(await run(step))){flags.add(5);break}
+          count++;
+          inspect();
+        }
+      }else{
+        // Without a saved flow, exercise only empty search fields and reversible native toggles.
+        const search=Array.from(document.querySelectorAll('input[type=search]')).find(el=>
+          !el.form && !el.value && writable(el) && el.maxLength!==0 && (el.maxLength<0||el.maxLength>=6) && reachable(el));
+        if(search){
+          if(!await fill(search))flags.add(6);
+          count++;
+          inspect();
+        }
+        const toggle=Array.from(document.querySelectorAll('details>summary:first-of-type,input[type=checkbox]'))
+          .find(el=>!el.form && !el.indeterminate && reachable(el));
+        if(toggle){
+          const state=()=>toggle.matches('summary')?toggle.parentElement?.open:toggle.checked;
+          const before=state();
+          if(!await click(toggle)||!toggle.isConnected||state()===before)flags.add(7);
+          count++;
+          inspect();
+        }
+      }
+      send({key,width:innerWidth,flags:[...flags],count},'*')
     },300),{once:true});
   })()</script>`
   const child =
@@ -137,15 +220,17 @@ export function fixture(html: string, width: number) {
   const frame=document.querySelector('iframe');
   addEventListener('message', e=>{
     if (e.source!==frame.contentWindow||e.data?.key!==${JSON.stringify(key)}||e.data.width!==${width}||!Array.isArray(e.data.flags)||document.getElementById('report')) return;
+    if(!Number.isInteger(e.data.count)||e.data.count<0||e.data.count>${flow.length || 2}||
+        e.data.flags.length>${codes.length}||e.data.flags.some(i=>!Number.isInteger(i)||i<0||i>=${codes.length}))return;
     const result=document.createElement('output');
-    result.id='report'; result.textContent=JSON.stringify(e.data.flags); document.body.append(result);
+    result.id='report'; result.textContent=JSON.stringify({flags:e.data.flags,count:e.data.count}); document.body.append(result);
   });
   frame.srcdoc=${JSON.stringify(child).replaceAll('<', '\\u003c')};
   </script>`
 }
-export function options(html: string, width: number): BrowserRunScrapeOptions {
+export function options(html: string, width: number, flow: FlowStep[] = []): BrowserRunScrapeOptions {
   return {
-    html: fixture(html, width),
+    html: fixture(html, width, flow),
     viewport: { width, height: width < 800 ? 844 : 900 },
     rejectRequestPattern: ['.*'],
     waitForSelector: { selector: '#report', timeout: 6000 },
@@ -154,22 +239,42 @@ export function options(html: string, width: number): BrowserRunScrapeOptions {
   }
 }
 
-export async function measureUI(browser: Browser, html: string): Promise<Finding[]> {
+export async function measureUI(
+  browser: Browser,
+  html: string,
+  flow: FlowStep[] = [],
+): Promise<Finding[]> {
   const results: Finding[] = []
   for (const width of widths) {
-    const response = await browser.quickAction('scrape', options(html, width))
+    const response = await browser.quickAction('scrape', options(html, width, flow))
     if (!response.ok) throw Error('Preview service unavailable.')
     const report = await response.json<BrowserRunScrapeSuccessResponse>()
     const raw = report.result?.[0]?.results
     if (!report.success || raw?.length !== 1) throw Error('Missing browser measurement.')
-    const flags = JSON.parse(raw[0].text)
+    const { flags, count } = JSON.parse(raw[0].text)
     if (
       !Array.isArray(flags) ||
+      !Number.isInteger(count) ||
+      count < 0 ||
       flags.length > codes.length ||
+      new Set(flags).size !== flags.length ||
+      (flow.length
+        ? count > flow.length ||
+          flags.includes(5) !== (count !== flow.length) ||
+          flags.includes(6) ||
+          flags.includes(7)
+        : count > 2 || flags.includes(5)) ||
       flags.some((i) => !Number.isInteger(i) || !codes[i])
     )
       throw Error('Invalid browser measurement.')
-    results.push({ width, issues: flags.map((i) => codes[i]) })
+    results.push({
+      width,
+      count,
+      configured: !!flow.length,
+      issues: flags.map((i) =>
+        i === 5 ? 'flow step ' + (count + 1) + ' failed · ' + flow[count].action : codes[i],
+      ),
+    })
   }
   return results
 }
@@ -192,6 +297,14 @@ export async function previewGate(
     if (results.length !== widths.length || results.some((r, i) => r.width !== widths[i]))
       throw Error('Incomplete preview.')
     edit.preview = results
+    if (results[0].configured)
+      await step('Browser flow · steps passed by width · ' + results.map((r) => r.count).join(' / '))
+    else
+      await step(
+        results.some((r) => r.count)
+          ? 'Automatic interactions by width · ' + results.map((r) => r.count).join(' / ')
+          : 'Layout only · no eligible controls',
+      )
     const problems = results
       .filter((r) => r.issues.length)
       .map((r) => r.width + ' px · ' + r.issues.join(', '))
@@ -207,7 +320,7 @@ export async function previewGate(
       b.repair !== false &&
       Object.keys(edit.updated).some((p) => uiPath(files, p, edit.updated[p]))
     ) {
-      await step('Repairing layout once')
+      await step('Repairing UI once')
       const fix = await repair(files, issues)
       edit.cost = edit.cost == null || fix.cost == null ? null : edit.cost + fix.cost
       const paths = Object.keys(fix.updated)
@@ -227,7 +340,7 @@ export async function previewGate(
           Object.assign(edit.updated, fix.updated)
           edit.edits = [...(edit.edits || []), ...fix.edits]
           edit.previewRepaired = true
-          edit.summary += '\n\nRepaired layout and verified all four viewport widths.'
+          edit.summary += '\n\nRepaired the UI and verified all four viewport widths.'
           return true
         }
       }

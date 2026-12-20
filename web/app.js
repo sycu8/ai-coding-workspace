@@ -740,22 +740,24 @@ async function openFile(p) {
 const agentScope = (s) => ({ project: s.project, repo: s.repo, sha: s.sha })
 async function syncAgentSettings(s) {
   if (!s.project || !s.sha || s.archived || publicDemo) return
-  const previous = [s.test, s.autoPR]
+  const previous = [s.test, s.autoPR, s.flow]
   const { settings, tasks } = await api('agents', agentScope(s))
   if (state === s && !s.job && !busy && !reading) {
     s.checkpoint = recoverable(tasks, marker(s.project))
     sidebar()
   }
-  if (state === s && previous[0] === s.test && previous[1] === s.autoPR) {
-    Object.assign(s, settings || { autoPR: true })
+  if (state === s && previous[0] === s.test && previous[1] === s.autoPR && previous[2] === s.flow) {
+    Object.assign(s, { flow: '' }, settings || { autoPR: true })
     save()
   }
 }
-async function storeAgentSettings(active, test, autoPR) {
-  if (active.project && active.sha && !active.archived)
-    await api('agents', { ...agentScope(active), settings: { test, autoPR } })
+async function storeAgentSettings(active, test, autoPR, flow) {
+  if (active.project && active.sha && !active.archived) {
+    const saved = await api('agents', { ...agentScope(active), settings: { test, autoPR, flow } })
+    flow = saved.flow ?? flow
+  }
   if (active !== state) throw Error('Project changed.')
-  Object.assign(active, { test, autoPR })
+  Object.assign(active, { test, autoPR, ...(flow !== undefined ? { flow } : {}) })
   save()
 }
 async function agentTasks() {
@@ -777,7 +779,7 @@ async function agentTasks() {
       const { tasks, settings, more } = await api('agents', { ...agentScope(active), offset })
       if (seq !== sequence) return
       if (!popup.open || !list.isConnected || active !== state || reading) return
-      if (settings) Object.assign(active, settings)
+      if (settings) Object.assign(active, { flow: '' }, settings)
       list.textContent = tasks.length ? '' : 'No recent Agent edits for this commit.'
       for (const t of tasks) {
         const btn = document.createElement('button')
@@ -893,6 +895,9 @@ function offerPR(runAgent = false, goal) {
           '</pre></details>'
         : '') +
       '<label>Test command<input id="draftTest" maxlength="500" placeholder="Command for the open workspace files"></label>' +
+      '<details id="flowSettings"><summary>Browser flow · optional</summary>' +
+      '<label>One step per line<textarea id="draftFlow" rows="4" maxlength="640" spellcheck="false" placeholder="fill #search&#10;click #filter&#10;visible #results"></textarea></label>' +
+      '<p>Use fill or click with an element ID. End with visible, hidden, checked or unchecked. Up to 8 steps. Inputs use sample data. Leave blank to try a search field and a toggle automatically.</p></details>' +
       '<p>Tests run in an isolated shell with the open files. UI drafts also require Browser Preview at 320, 390, 820 and 1440 px. Open the HTML entry and local dependencies. Merge and deployment stay manual. Settings sync across devices. ' +
       (info.github && !token && !projectToken
         ? 'You can close this tab after the job starts.'
@@ -909,12 +914,24 @@ function offerPR(runAgent = false, goal) {
     auto = $('#draftAuto'),
     submit = $('#draftSubmit'),
     err = $('#draftError')
+  const flow = $('#draftFlow')
+  let flowChanged = false
+  flow.oninput = () => {
+    flowChanged = true
+  }
+  flow.value = active.flow || ''
+  $('#flowSettings').open = !!flow.value
   cmd.value = state.test || ''
   auto.checked = state.autoPR !== false
   async function applySettings() {
     submit.disabled = true
     try {
-      await storeAgentSettings(active, cmd.value.trim(), auto.checked)
+      await storeAgentSettings(
+        active,
+        cmd.value.trim(),
+        auto.checked,
+        flowChanged ? flow.value.trim() : undefined,
+      )
       return true
     } catch (e) {
       err.textContent = e.message
@@ -2988,7 +3005,7 @@ const actions = {
       test,
       autoPR,
     }
-    if (!test && autoPR) await syncAgentSettings(state)
+    await syncAgentSettings(state)
     save()
     popup.close()
     show('chat')

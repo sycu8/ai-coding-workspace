@@ -128,9 +128,22 @@ For a complex project edit, **Auto** lets Clef 2 select up to ten independent fi
 
 For UI edits, open an HTML entry and its local dependencies. Orange Code tries to load the entry and up to six referenced assets from the selected revision. Static HTML supports local scripts and CSS. Module-based projects need a root `index.html` and a successful single-file Vite build in the sandbox.
 
-Browser Run measures the candidate page at 320, 390, 820 and 1440 px. The Activity timeline reports empty pages, horizontal overflow, clipped or overlapping controls and script errors. The preview uses an isolated frame with external requests blocked. It checks initial layout and cannot verify authenticated flows, external services or visual fidelity.
+Browser Run measures the candidate page at 320, 390, 820 and 1440 px. The Activity timeline reports empty pages, horizontal overflow, clipped or overlapping controls and script errors. The preview uses an isolated frame with external requests blocked. It checks the initial layout and each interaction. When no flow is configured, the preview tries an empty search field and a native checkbox or disclosure outside forms when available. The timeline distinguishes layout-only previews from exercised controls.
 
-The Agent may attempt one layout repair in UI files it already changed, then repeat all viewport checks and configured tests. Turn off repairs to keep the original patch. A missing browser binding, an incomplete preview or remaining layout problems block the UI draft. Manual draft requests recheck the current files without automatic repair. Browser Run time and model calls can incur charges.
+In **Pull request settings → Browser flow**, save up to eight steps per project, one action and one unique element ID per line. For example, use these steps for a local filter that reveals a results panel.
+
+```text
+hidden #results
+fill #search
+click #filter
+visible #results
+```
+
+Use `fill` on text, search or email inputs. The preview supplies `Orange` or `preview@example.invalid`. Use `click` on a native button, checkbox, radio or summary. Links, form submission, passwords and file uploads are excluded. Finish with `visible`, `hidden`, `checked` or `unchecked`. Even a hidden element must exist. Clear the field to return to automatic checks.
+
+The browser uses scripted DOM events inside an isolated copy. It cannot verify trusted pointer or keyboard events, authenticated journeys, external services or visual fidelity. A failed check identifies the viewport, step and action. Page text and entered values stay out of the measurement report.
+
+The Agent may attempt one UI repair in UI files it already changed, then repeat all viewport checks and configured tests. Turn off repairs to keep the original patch. A missing browser binding, an incomplete preview or remaining layout or interaction problems block the UI draft. Manual draft requests recheck the current files without automatic repair. Browser Run time and model calls can incur charges.
 
 ### Queue modes
 

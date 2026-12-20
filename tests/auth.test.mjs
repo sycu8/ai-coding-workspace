@@ -516,6 +516,16 @@ test('Worker Access JWT, origin and isolation', async () => {
     const settings = { test: 'npm test', autoPR: true }
     assert.equal((await post('agents', { ...device, settings })).ok, true)
     assert.deepEqual((await (await post('agents', device)).json()).settings, settings)
+    const flow = 'fill #query\nclick #go\nvisible #results'
+    assert.equal((await post('agents', { ...device, settings: { ...settings, flow } })).ok, true)
+    assert.equal(
+      (await post('agents', { ...device, settings: { ...settings, flow: 'click #go' } })).status,
+      400,
+    )
+    await post('agents', { ...device, settings })
+    assert.deepEqual((await (await post('agents', device)).json()).settings, { ...settings, flow })
+    await post('agents', { ...device, settings: { ...settings, flow: '' } })
+    assert.deepEqual((await (await post('agents', device)).json()).settings, settings)
     assert.equal((await post('agents', { ...device, repo: 'other/example' })).status, 400)
     assert.equal(
       (await post('agents', { ...device, settings: { ...settings, test: 'sk-' + 'z'.repeat(32) } }))
