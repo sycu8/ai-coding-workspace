@@ -1,3 +1,4 @@
+import { progress } from './events'
 import { attachmentTray, readBatch, audiovisual } from './attachments'
 import { intent } from './intent'
 import { commands } from './commands'
@@ -621,15 +622,35 @@ async function createPR() {
       '</a></p><p>Awaiting merge approval. Production unchanged.</p>',
   )
 }
-let pollVersion = 0
+let pollVersion = 0,
+  watchJob
 const canPark = () => !!(busy && state.job && state.project && !controller && !applying)
 let applying = false
 async function poll() {
   const version = ++pollVersion
   const id = state.job.id
-  let attempts = 0
+  let attempts = 0,
+    live = true
   try {
     while (version === pollVersion && state.job?.id === id) {
+      if (live) {
+        watchJob = new AbortController()
+        const timeout = setTimeout(() => watch.abort(), 50000),
+          watch = watchJob
+        try {
+          for await (const stage of progress(id, watch.signal)) {
+            if (version !== pollVersion) return
+            const label = $('#thread .bubble:last-child small')
+            if (label) label.textContent = stageLabel(stage)
+          }
+        } catch {
+          live = false
+        } finally {
+          clearTimeout(timeout)
+          if (watchJob === watch) watchJob = null
+        }
+        if (version !== pollVersion) return
+      }
       const r = await api('job', { id })
       if (version !== pollVersion || state.job?.id !== id) return
       if (r.state === 'running' && r.result?.stage) {
@@ -804,7 +825,10 @@ async function send() {
   if (reading) return
   if (busy) {
     controller?.abort()
-    if (state.job) await api('job', { id: state.job.id, cancel: true })
+    if (state.job) {
+      await api('job', { id: state.job.id, cancel: true })
+      watchJob?.abort()
+    }
     return
   }
   let task = $('#task').value.trim()
@@ -924,9 +948,7 @@ async function send() {
       semantic: !!state.semantic,
       compact: state.compact !== false,
       workspaceDigest:
-        !attachments && state.cache && mode === 'ask' && !history
-          ? await workspaceDigest(state.files)
-          : undefined,
+        !attachments && state.cache && mode === 'ask' ? await workspaceDigest(state.files) : undefined,
       scope: state.name,
       project: state.project,
       repo: state.repo,
@@ -1271,7 +1293,7 @@ async function board() {
 async function dashboard() {
   dialog(
     'Performance · 24 hours',
-    '<button data-act="board">Project costs and budgets</button><button data-act="compare" class="primary">Compare GPT and Grok</button><div id="meters">Loading…</div><p>Updates every 5 seconds. Latency is measured at the Worker. Throughput is estimated.</p><button data-act="recover">Latest agent result</button>',
+    '<button data-act="board">Project costs and budgets</button><button data-act="compare" class="primary">Model benchmarks</button><div id="meters">Loading…</div><p>Updates every 5 seconds. Latency is measured at the Worker. Throughput is estimated.</p><button data-act="recover">Latest agent result</button>',
   )
   const el = $('#meters')
   async function update() {
@@ -1487,12 +1509,15 @@ function logout() {
   )
 }
 async function compare(run = false) {
-  dialog('GPT and Grok', '<div id="pair">Reading results…</div>')
+  dialog('Model benchmarks', '<div id="pair">Reading results…</div>')
   const el = $('#pair')
   const d = await api('compare', run ? {} : undefined)
   if (!el.isConnected) return
   el.innerHTML =
-    '<p>AI Gateway · One call per model · No fallback · 512 output tokens max</p><details><summary>Shared prompt</summary><p>' +
+    (d.suite
+      ? '<p>Three prompts · Four models · 512 output tokens per call · No fallback</p>'
+      : '<p>AI Gateway · One call per model · No fallback · 512 output tokens max</p>') +
+    '<details><summary>Shared prompts</summary><p>' +
     escape(d.prompt) +
     '</p></details>'
   if (!d.run) {
@@ -1513,9 +1538,10 @@ async function compare(run = false) {
       block.append(p)
     }
     line(
-      m.actual || m.model,
+      (m.case ? 'Task ' + m.case + ' · ' : '') + (m.actual || m.model),
       m.error ? 'Error ' + m.status + ' ' + m.error : m.complete ? 'Complete' : 'Incomplete',
     )
+    if (typeof m.correct === 'boolean') line('Exact answer', m.correct ? 'Pass' : 'Mismatch')
     if (m.elapsed != null) line('Total time', m.elapsed + ' ms')
     if (!m.error) {
       line('First token', m.first == null ? '—' : m.first + ' ms')
@@ -1542,6 +1568,7 @@ function park() {
   if (busy && !canPark()) throw Error('Wait for completion before switching projects.')
   if (busy) {
     pollVersion++
+    watchJob?.abort()
     busy = false
   }
   if (state.project) {

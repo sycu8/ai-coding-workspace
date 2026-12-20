@@ -24,9 +24,9 @@ jobs:
       - run: npx cf build
       - run: node tools/check-demo.mjs
       - run: node showcase/build.mjs && node showcase/check.mjs
-  publish-v1-8:
+  publish-v1-9:
     needs: test
-    if: github.event_name == 'push' && github.repository == 'sycu8/ai-coding-workspace' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Release Orange Code v1.8.0')
+    if: github.event_name == 'push' && github.repository == 'sycu8/ai-coding-workspace' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Release Orange Code v1.9.0')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -34,17 +34,17 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Publish the tested v1.8.0 commit
+      - name: Publish the tested v1.9.0 commit
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          test "$(jq -r .version package.json)" = 1.8.0
-          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v1.8.0" >/dev/null 2>&1; then
+          test "$(jq -r .version package.json)" = 1.9.0
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v1.9.0" >/dev/null 2>&1; then
             echo "Tag already exists" >&2
             exit 1
           fi
-          sed '/^# Orange Code v1.7.0/,$d' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
-          gh release create v1.8.0 --target "$GITHUB_SHA" --title "Orange Code v1.8.0" --notes-file "$RUNNER_TEMP/notes.md"
-          gh release view v1.8.0 --json url,isDraft,isPrerelease,tagName
-          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v1.8.0" --jq '.object.sha')" = "$GITHUB_SHA"
+          sed '/^# Orange Code v1.8.0/,$d' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
+          gh release create v1.9.0 --target "$GITHUB_SHA" --title "Orange Code v1.9.0" --notes-file "$RUNNER_TEMP/notes.md"
+          gh release view v1.9.0 --json url,isDraft,isPrerelease,tagName
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v1.9.0" --jq '.object.sha')" = "$GITHUB_SHA"

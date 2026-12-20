@@ -1,3 +1,4 @@
+import { coldStart, suiteKey } from './benchmark'
 import { statsQuery, day, sourceTokens, type SourceTokens } from './cache-stats'
 import { price, comparisonRates } from './core'
 import { ratings, answers, put } from './records'
@@ -23,7 +24,17 @@ export async function selectModel(
     .bind(since, since, mode)
     .all<any>()
   const all = rows.results.filter((r) => keys.includes(r.model))
-  if (all.length < 2 || !all.some((r) => r.model === fallback)) return fallback
+  if (all.length < 2 || !all.some((r) => r.model === fallback)) {
+    if (mode !== 'ask') return fallback
+    const suite = await db
+      .prepare('SELECT value FROM settings WHERE key=? AND json_valid(value)')
+      .bind(suiteKey)
+      .first<string>('value')
+    const sample = suite && JSON.parse(suite)
+    return sample?.finished && sample.started >= since
+      ? coldStart(sample.rows, keys, fallback)
+      : fallback
+  }
   const latency = (r: any) => (mode === 'ask' && r.ttft != null ? 0.6 * r.ttft + 0.4 * r.ms : r.ms)
   const slowest = Math.max(...all.map(latency), 1),
     highest = Math.max(...all.map((r) => r.price), 1e-9)
@@ -118,17 +129,18 @@ export async function cacheKey(b: any) {
     !b.project ||
     !b.sha ||
     b.mode !== 'ask' ||
-    b.history ||
+    b.attachments ||
     b.cache !== true ||
     !b.memory ||
-    !['auto', 'workers'].includes(b.model) ||
+    !['auto', 'workers', 'glm', 'gemma', 'granite', 'astra', 'grok'].includes(b.model) ||
     !b.task?.trim() ||
-    secretPattern.test(JSON.stringify([b.task, b.files, b.memory.notes, b.memory.history]))
+    secretPattern.test(JSON.stringify([b.task, b.history, b.files, b.memory.notes, b.memory.history]))
   )
     return
   const fingerprint = await digest(
     JSON.stringify([
-      'v2',
+      'v3',
+      b.history || '',
       b.project,
       b.repo,
       b.sha,
@@ -224,6 +236,7 @@ export async function similar(e: Env, b: any, track: Meter, auto = false) {
   const key = await cacheKey(
     auto ? b : { ...b, mode: 'ask', model: b.model || 'auto', history: '', cache: true },
   )
+  if (auto && b.history) return []
   const signature = intent(b.task)
   if (!key || (auto && !signature) || b.task.length > 1200) return []
   const rows = (

@@ -1,3 +1,12 @@
+# Orange Code v1.9.0
+
+- Attach up to five read-only files in chat by dropping, pasting or choosing them. Review media individually.
+- Rank files once per context selection and track chat timing from Send.
+- Adapt output budgets to the request, prefer concise answers and classify simple prompts locally.
+- Reuse identical follow-ups and manually selected model answers with project isolation. Keep semantic matching on eligible first turns.
+- Compare four models on shared public prompts and use complete, validated samples when routing data is sparse.
+- Stream active agent stages over SSE with polling fallback.
+
 # Orange Code v1.8.0
 
 - Smart Composer routes English and Vietnamese prompts locally. Review inferred edits, keep plans read-only and confirm public searches or media analysis.

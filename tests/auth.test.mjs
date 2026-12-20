@@ -261,7 +261,18 @@ test('Worker Access JWT, origin and isolation', async () => {
       assert.equal(r.status, 200)
       return (await r.json()).id
     }
-    const ids = await Promise.all(Array.from({ length: 10 }, (_, i) => submit('Task ' + i)))
+    const firstJob = await submit('Task 0')
+    const progressResponse = await mf.dispatchFetch(domain + '/api/job-events', {
+      method: 'POST',
+      headers: { ...owner, 'x-orange': '1', origin: domain, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: firstJob }),
+    })
+    assert.match(progressResponse.headers.get('content-type'), /event-stream/)
+    const stages = progressResponse.text()
+    const ids = [
+      firstJob,
+      ...(await Promise.all(Array.from({ length: 9 }, (_, i) => submit('Task ' + (i + 1))))),
+    ]
     assert.equal(new Set(ids).size, 10)
     const group = await submit('Improve throughput', 'orchestrator')
     for (let i = 0; i < 1200; i++) {
@@ -270,6 +281,7 @@ test('Worker Access JWT, origin and isolation', async () => {
       if (rows.every((r) => r.state === 'done' || r.state === 'error')) break
       await new Promise((resolve) => setTimeout(resolve, 10))
     }
+    assert.match(await stages, /"end":true/)
     const jobs = await (await mf.dispatchFetch(domain + '/api/queue', { headers: owner })).json()
     assert.equal(jobs.length, 11)
     const combined = JSON.parse(

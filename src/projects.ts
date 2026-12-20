@@ -136,8 +136,7 @@ export async function enrich(db: D1Database, b: any) {
     b.semantic = p.cacheMode === 'semantic'
   }
   const shared = ['orchestrator', 'crew'].includes(b.model)
-  const cachedAsk =
-    b.cache === true && b.mode === 'ask' && !b.history && ['auto', 'workers'].includes(b.model)
+  const cachedAsk = b.cache === true && b.mode === 'ask'
   const [recent, record] = await Promise.all([events(db, p.id, 60), knowledge(db, p.id)])
   const past = recent
     .filter((r) => !cachedAsk || !r.route?.startsWith('[cache] '))
