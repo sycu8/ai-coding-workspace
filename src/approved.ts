@@ -54,7 +54,8 @@ export async function collect(p: Project, token: string, examples: Example[]) {
   if (!token || !ownsRepo(p.repo) || p.archived) return []
   const get = async (path: string) => {
     const r = await fetch('https://api.github.com/repos/' + p.repo + '/pulls' + path, {
-      redirect: 'error',
+      // Workers supports manual redirects. Reject every non-2xx response below.
+      redirect: 'manual',
       signal: AbortSignal.timeout(8000),
       headers: {
         'User-Agent': 'Orange-Code',
@@ -62,7 +63,10 @@ export async function collect(p: Project, token: string, examples: Example[]) {
         Authorization: 'Bearer ' + token,
       },
     })
-    if (!r.ok) throw Error('GitHub ' + r.status)
+    if (!r.ok) {
+      await r.body?.cancel().catch(() => {})
+      throw Error('GitHub ' + r.status)
+    }
     return await r.json<any>()
   }
   const list = await get(
@@ -121,7 +125,8 @@ export async function refreshApproved(db: D1Database, token: string, now = Date.
  LEFT JOIN settings h ON h.key='approvedPRs:'||p.id
  WHERE p.archived=0 AND s.seen>=? AND (h.value IS NULL OR json_extract(h.value,'$.pushed') IS NOT s.pushed OR
  json_extract(h.value,'$.base') IS NOT p.branch OR json_extract(h.value,'$.repo') IS NOT p.repo OR json_extract(h.value,'$.at')<?)
- ORDER BY coalesce(json_extract(h.value,'$.at'),0),p.updated DESC,p.id LIMIT 4`,
+ ORDER BY CASE WHEN json_extract(h.value,'$.issue')=1 THEN 0 ELSE 1 END,
+ coalesce(json_extract(h.value,'$.at'),0),p.updated DESC,p.id LIMIT 4`,
     )
     .bind(now - 3600000, now - 86400000)
     .all<Project & { pushed: string; saved: string | null }>()
@@ -132,8 +137,12 @@ export async function refreshApproved(db: D1Database, token: string, now = Date.
       let next
       try {
         next = { pushed: p.pushed, examples: await collect(p, token, history) }
-      } catch {
-        next = { examples: history, issue: true }
+      } catch (err) {
+        const issue =
+          err instanceof Error && /^GitHub [0-9]{3}$/.test(err.message)
+            ? err.message
+            : 'PR sync interrupted'
+        next = { examples: history, issue }
       }
       await db
         .prepare('INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)')

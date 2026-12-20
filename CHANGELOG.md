@@ -1,3 +1,8 @@
+# Orange Code v1.14.1
+
+- Fix the Workers request mode for approved PR sync. Reject redirects, preserve existing examples on failure and retry the interrupted projects first.
+- Cover successful reads and rejected redirects in the Workers runtime.
+
 # Orange Code v1.14.0
 
 - Use one Auto composer. Clef 2 checks edit intent, assesses answers and patches, and can trigger one correction.
