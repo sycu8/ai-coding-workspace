@@ -1,3 +1,9 @@
+# Orange Code v1.16.0
+
+- Let Clef 2 split complex, independent edits across up to ten specialists. A coordinator tests and reviews the combined patch.
+- Check UI changes with Cloudflare Browser Run in an isolated preview at 320, 390, 820 and 1440 pixels. Block draft creation if verification fails.
+- Allow one bounded UI repair and recheck the result. The owner retains merge and release control.
+
 # Orange Code v1.15.0
 
 - Recover project edits after a network interruption, a lost submission response or a closed tab. Status reads reconnect without replaying the model request.

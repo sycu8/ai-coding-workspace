@@ -710,3 +710,104 @@ test('Auto revises a rejected patch once and keeps failed rechecks out of draft 
   assert.equal(checks.length, 2)
   assert.equal(result.approved, false)
 })
+
+test('Auto combines two independent edits, repairs a narrow layout and reruns tests before review', async (t) => {
+  const mf = new Miniflare({
+    modules: true,
+    script: 'export default {fetch(){return new Response("ok")}}',
+    d1Databases: ['DB'],
+  })
+  t.after(() => mf.dispose())
+  const DB = await mf.getD1Database('DB')
+  for (const sql of readFileSync('schema.sql', 'utf8').trim().split('\n')) await DB.prepare(sql).run()
+  await DB.prepare(upsert).bind('11', 'sycu8/demo', 'main', 1, 0).run()
+  await DB.prepare(
+    "INSERT INTO jobs(id,created,state,scope) VALUES('parallel',?,'running','project:11')",
+  )
+    .bind(Date.now())
+    .run()
+  const steps = [],
+    tests = [],
+    sizes = []
+  const input = {
+    mode: 'edit',
+    model: 'auto',
+    project: '11',
+    repo: 'sycu8/demo',
+    sha: 'a'.repeat(40),
+    history: '',
+    task: 'Fix label and width',
+    test: 'node test.mjs',
+    files: {
+      'index.html': '<script type="module" src="app.js"></script><button>old</button>',
+      'main.css': 'button{width:500px}',
+      'app.js': 'import "./main.css"',
+    },
+  }
+  const env = {
+    DB,
+    AI: {
+      run: async (model, q) => {
+        if (q.questions?.decision) return { answers: { decision: 'pass' } }
+        if (q.questions)
+          return {
+            answers: {
+              level: 'hard',
+              method: 'parallel',
+              primary: 'glm',
+              editor: 'glm',
+              file0: 'interface',
+              file1: 'interface',
+              file2: 'skip',
+            },
+          }
+        const data = JSON.parse(q.messages[1].content)
+        if (q.messages[0].content.startsWith('Architect'))
+          return { response: 'Update label and style independently.' }
+        if (q.messages[0].content.startsWith('Review')) {
+          assert.match(data.patch, /100%/)
+          return { response: '{"ok":true}' }
+        }
+        const repair = data.plan.includes('Repair only')
+        if (!repair) assert.equal(Object.keys(data.files).length, 1)
+        const change = repair
+          ? ['main.css', '800px', '100%']
+          : data.focus === 'main.css'
+            ? ['main.css', '500px', '800px']
+            : ['index.html', 'old', 'new']
+        const [path, before, after] = change
+        return { response: JSON.stringify({ summary: 'done', edits: [{ path, before, after }] }) }
+      },
+    },
+    RUNNER: {
+      newUniqueId: () => 1,
+      get: () => ({
+        command: async (files, cmd, tool) => {
+          assert.match(files['index.html'], /new/)
+          if (tool === 'vite')
+            return { exit: 0, html: '<style>' + files['main.css'] + '</style><button>new</button>' }
+          tests.push(files['main.css'])
+          return { exit: 0, stdout: 'ok' }
+        },
+      }),
+    },
+    BROWSER: {
+      quickAction: async (_, options) => {
+        sizes.push(options.viewport.width)
+        const overflow = options.viewport.width === 320 && options.html.includes('800px')
+        return Response.json({
+          success: true,
+          result: [{ results: [{ text: overflow ? '[1]' : '[]' }] }],
+        })
+      },
+    },
+  }
+  const result = await team(env, input, async (s) => steps.push(s), 'parallel')
+  assert.equal(result.agents.length, 2)
+  assert.equal(result.approved, true, JSON.stringify(steps))
+  assert.deepEqual(tests, ['button{width:800px}', 'button{width:100%}'])
+  assert.deepEqual(sizes, [320, 390, 820, 1440, 320, 390, 820, 1440])
+  assert.ok(steps.indexOf('Retesting repaired layout') < steps.indexOf('review'))
+  assert.equal(result.previewRepaired, true)
+  assert.equal(result.updated['main.css'], 'button{width:100%}')
+})

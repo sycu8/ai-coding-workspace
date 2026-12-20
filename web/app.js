@@ -272,7 +272,7 @@ function modelSettings() {
   const picker = $('#model')
   dialog(
     'Model routing',
-    '<p>Clef 2 uses your request and project context to choose whether to answer or edit, select a model and check the result. Auto can use connected external providers.</p>' +
+    '<p>Clef 2 uses your request and project context to choose whether to answer or edit, select a model and check the result. For independent edits, Auto can assign up to 10 specialists. They share a plan and run tests on the combined patch. Auto can use connected external providers.</p>' +
       '<button id="resetModel" class="primary">' +
       (manualModel ? 'Use Auto' : 'Auto · Clef 2 ✓') +
       '</button>' +
@@ -893,7 +893,7 @@ function offerPR(runAgent = false, goal) {
           '</pre></details>'
         : '') +
       '<label>Test command<input id="draftTest" maxlength="500" placeholder="Command for the open workspace files"></label>' +
-      '<p>Tests run in an isolated shell with the open files. Draft PRs require passing tests. Merge and deployment stay manual. Settings sync across devices. ' +
+      '<p>Tests run in an isolated shell with the open files. UI drafts also require Browser Preview at 320, 390, 820 and 1440 px. Open the HTML entry and local dependencies. Merge and deployment stay manual. Settings sync across devices. ' +
       (info.github && !token && !projectToken
         ? 'You can close this tab after the job starts.'
         : 'Keep this tab open for PR creation with a browser token.') +
@@ -1052,14 +1052,18 @@ async function createPR(confirmed = false) {
   )
     throw Error('Tests failed or files changed. PR skipped.')
   if (busy) advanceStep('Creating draft PR')
+  const changes = diff()
   const r = await api('github', {
     method: 'pr',
+    previewFiles: Object.fromEntries(
+      Object.entries(state.files).filter(([path]) => !Object.hasOwn(changes, path)),
+    ),
     project: state.project,
     agentId: resumable(state)?.parentId,
     repo: state.repo,
     sha: state.sha,
     base: state.base,
-    changes: diff(),
+    changes,
     title: thread()[0]?.text || 'Orange Code update',
   })
   if (busy) advanceStep('Draft PR created')
@@ -1618,6 +1622,7 @@ async function send(choice, selected) {
           advanceStep('Reading ' + path)
           return (await api('github', { method: 'file', path, repo, sha })).text
         },
+        mode === 'edit',
       )
       if (active !== state) throw Error('Project switched. Send again.')
       for (const [p, v] of Object.entries(selection.files))

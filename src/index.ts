@@ -1,3 +1,5 @@
+import { documentFor, measureUI, previewGate } from './preview'
+import { parallelEdit } from './parallel'
 import { refreshApproved } from './approved'
 import { gateInput } from './auto'
 import { complete, part, readPart, streamed, type Emit } from './output'
@@ -70,6 +72,7 @@ import { access } from './access'
 import { clean, context, apply, price, models, type Files } from './core'
 import { github } from './github'
 interface Env {
+  BROWSER?: BrowserRun
   REPOSITORIES?: R2Bucket
   MEMORY?: Vectorize
   DB: D1Database
@@ -750,10 +753,79 @@ async function generate(
     contextChars: JSON.stringify(chunks).length,
   }
 }
-async function team(e: Env, b: any, checkpoint: (s: string) => Promise<void>) {
+async function browserCheck(
+  e: Env,
+  b: any,
+  edit: any,
+  step: (stage: string) => Promise<void>,
+  repair = true,
+) {
+  return previewGate(
+    b,
+    edit,
+    async (files, delta) => {
+      if (!e.BROWSER) throw Error('Missing Browser Run binding.')
+      const html = await documentFor(files, delta, async (snapshot) => {
+        const built = await e.RUNNER.get(e.RUNNER.newUniqueId()).command(snapshot, 'build', 'vite')
+        if (built.exit !== 0 || !built.html) throw Error('Preview build failed.')
+        return built.html
+      })
+      return measureUI(e.BROWSER, html)
+    },
+    step,
+    repair
+      ? async (files, report) => {
+          const paths = Object.keys(edit.updated)
+          return generate(
+            e,
+            {
+              ...b,
+              model: 'workers',
+              mode: 'edit',
+              files,
+              focus: paths[0],
+              sourcePaths: paths.slice(0, 10),
+              plan:
+                'Repair only these measured UI defects in the changed UI files. Preserve content and functionality. Do not hide controls or change tests. ' +
+                report,
+            },
+            false,
+            true,
+          )
+        }
+      : undefined,
+  )
+}
+
+async function checkManualDraft(e: Env, b: any) {
+  const changes = clean(b.changes)
+  const files = clean({ ...clean(b.previewFiles || {}), ...changes })
+  const edit = { updated: changes, summary: '' }
+  if (!(await browserCheck(e, { files }, edit, async () => {}, false))) throw Error(edit.summary.trim())
+}
+
+async function retestLayout(e: Env, b: any, edit: any, step: (s: string) => Promise<void>) {
+  if (!edit.previewRepaired) return
+  edit.test = null
+  if (!b.test?.trim()) return
+  await step('Retesting repaired layout')
+  edit.test = await runShell(e, clean({ ...b.files, ...edit.updated }), b.test).catch(() => ({
+    exit: 1,
+    stdout: 'Sandbox test unavailable.',
+  }))
+  await step(edit.test.exit === 0 ? 'Tests passed' : 'Tests failed')
+  if (edit.test.exit !== 0) edit.approved = false
+}
+
+async function team(e: Env, b: any, checkpoint: (s: string) => Promise<void>, id?: string) {
   if (b.mode !== 'edit' || !['workers', 'auto', 'pair'].includes(b.model)) {
     await checkpoint(b.mode)
-    return generate(e, b, false, false, undefined, undefined, checkpoint)
+    const result = await generate(e, b, false, false, undefined, undefined, checkpoint)
+    if (b.project && b.mode === 'edit' && Object.keys(result.updated).length) {
+      await browserCheck(e, b, result, checkpoint)
+      await retestLayout(e, b, result, checkpoint)
+    }
+    return result
   }
   const keys = (
     await e.DB.prepare("SELECT key FROM settings WHERE key IN ('key-astra','key-grok')").all<{
@@ -799,20 +871,30 @@ async function team(e: Env, b: any, checkpoint: (s: string) => Promise<void>) {
         ? 'workers'
         : ['grok', 'astra'].find((m) => keys.includes(m) && !blocked.includes(m)) ||
           (b.model === 'pair' ? 'workers' : 'gemma')
-  const edit = await generate(
-    e,
-    {
-      ...b,
-      model: developer,
-      blocked,
-      plan: plan.summary.slice(0, 1800),
-    },
-    false,
-    false,
-    undefined,
-    decision,
-    checkpoint,
-  )
+  const input = { ...b, model: developer, blocked, plan: plan.summary.slice(0, 1800) }
+  const parallel =
+    id && decision?.tasks && !(await checkBudget(e.DB, b.project)) ? decision.tasks : undefined
+  const edit: any =
+    parallel && id
+      ? await parallelEdit(
+          e.DB,
+          id,
+          input,
+          parallel,
+          (child) => generate(e, child, false, true, undefined, decision),
+          checkpoint,
+        )
+      : await generate(e, input, false, false, undefined, decision, checkpoint)
+  if (parallel && Object.keys(edit.updated).length) {
+    if (b.test?.trim()) {
+      await checkpoint('Running combined tests')
+      edit.test = await runShell(e, clean({ ...b.files, ...edit.updated }), b.test).catch(() => ({
+        exit: 1,
+        stdout: 'Sandbox test unavailable.',
+      }))
+      await checkpoint(edit.test.exit === 0 ? 'Tests passed' : 'Tests failed')
+    } else await checkpoint('No test configured')
+  }
   edit.route = 'Plan ' + plan.route + ' · Code ' + edit.route
   edit.cost = plan.cost == null || edit.cost == null ? null : plan.cost + edit.cost
   if (!focused) edit.summary = '**Plan** · ' + plan.summary + '\n\n**Implementation** · ' + edit.summary
@@ -886,6 +968,22 @@ async function team(e: Env, b: any, checkpoint: (s: string) => Promise<void>) {
     edit.approved = false
     return edit
   }
+  if (b.project) {
+    if (!(await browserCheck(e, b, edit, checkpoint))) {
+      delete edit.edits
+      return edit
+    }
+    await retestLayout(e, b, edit, checkpoint)
+    if (edit.previewRepaired && b.model === 'auto') {
+      await checkpoint('Rechecking repaired layout · Clef 2')
+      const verdict = await evaluate(
+        e,
+        b,
+        JSON.stringify({ summary: edit.summary, patch: edit.edits, testExit: edit.test?.exit }),
+      )
+      revise = verdict === 'revise' || (revise && verdict !== 'pass')
+    }
+  }
   await checkpoint('review')
   edit.approved = false
   try {
@@ -904,7 +1002,7 @@ async function team(e: Env, b: any, checkpoint: (s: string) => Promise<void>) {
     edit.cost = edit.cost == null || review.cost == null ? null : edit.cost + review.cost
     edit.route += ' · Review ' + review.model
     const verdict = JSON.parse(review.summary.replace(/^```(json)?/i, '').replace(/```\s*$/, ''))
-    edit.approved = verdict.ok === true && !revise
+    edit.approved = verdict.ok === true && !revise && (!b.test?.trim() || edit.test?.exit === 0)
     edit.summary += '\n\n**Review** · ' + String(verdict.note || '').slice(0, 1200)
   } catch {
     edit.summary += '\n\nReview unavailable.'
@@ -1007,6 +1105,7 @@ export class Agent extends DurableObject<Env> {
             (files, cmd) => runShell(this.env, files, cmd),
             () => githubKey(this.env),
             checkpoint,
+            (edit) => browserCheck(this.env, b, edit, checkpoint),
           )
         : ['orchestrator', 'crew'].includes(b.model)
           ? await orchestrate(
@@ -1034,13 +1133,20 @@ export class Agent extends DurableObject<Env> {
               },
               (input) => generate(this.env, input, false, true),
             )
-          : await team(this.env, b, checkpoint)
+          : await team(this.env, b, checkpoint, id)
       if (b.model === 'crew') {
         const active = async () => {
           if (!(await db.prepare("SELECT id FROM jobs WHERE id=? AND state='running'").bind(id).first()))
             throw Error('Stopped.')
         }
         try {
+          if (!result.partial && Object.keys(result.updated).length) {
+            if (!(await browserCheck(this.env, b, result, checkpoint)))
+              throw Error('Browser Preview blocked the team draft.')
+            if (result.previewRepaired)
+              for (const patch of result.patches)
+                for (const path of Object.keys(patch.changes)) patch.changes[path] = result.updated[path]
+          }
           await finishCrew(
             b,
             result,
@@ -1888,6 +1994,7 @@ export default {
             throw Error('Reopen this Agent task before requesting a draft.')
           const url = result.pr?.url || result.previousPR
           if (url) return json({ url })
+          await checkManualDraft(e, b)
           const draft = (await github(b, key, 'pr')) as { url: string }
           await e.DB.prepare(
             "UPDATE jobs SET result=json_set(result,'$.pr.url',?) WHERE id=? AND scope=? AND state='done'",
@@ -1896,6 +2003,7 @@ export default {
             .run()
           return json(draft)
         }
+        if (b.method === 'pr') await checkManualDraft(e, b)
         return json(await github(b, key, b.method))
       }
       if (u.pathname === '/api/build') {
