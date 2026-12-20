@@ -1,3 +1,9 @@
+# Orange Code v1.19.0
+
+- Verify up to three local HTML pages at four viewport widths. Check links against the pinned project revision and distinguish confirmed failures from unverified targets.
+- Block drafts with missing HTML destinations or broken static anchors. Keep external requests blocked and Autonomous Agent within the selected files.
+- Remember recent UI failures per project and prioritize applicable regression checks in Clef 2. Saved steps retain priority on the entry page.
+
 # Orange Code v1.18.0
 
 - Let Clef 2 plan browser checks from rendered controls and task focus when a project has no saved flow.
