@@ -135,6 +135,7 @@ with sync_playwright() as pl:
    p.keyboard.press('Escape')
    p.wait_for_function("!document.querySelector('#cloudKey').value")
   rows=[dict(id=str(i),repo='sycu8/'+repo,branch='main',private=0,archived=0,notes=repo) for i,repo in enumerate(['alpha','beta'],1)]
+  p.route('**/api/agents',lambda r:r.fulfill(json=dict(ok=True,tasks=[])))
   p.route('**/api/projects',lambda r:r.fulfill(json=rows))
   p.route('**/api/project',lambda r:r.fulfill(json=dict(project=rows[int(r.request.post_data_json['id'])-1],events=[])))
   p.route('**/api/github',lambda r:r.fulfill(json=dict(sha='a'*40,base='main',paths=['README.md']) if r.request.post_data_json['method']=='tree' else dict(text='project code')))
@@ -170,14 +171,24 @@ with sync_playwright() as pl:
   assert p.input_value('#notes')=='beta'
   def store_memory(r):
    d=r.request.post_data_json
+   if d['op']=='restore':
+    assert d['version']=='v1' and d['target']=='original' and d['project']=='2'
+    return r.fulfill(json=dict(version='v2',entries=[]))
    assert d['project']=='2' and d['pinned'] and d['version']==''
    r.fulfill(json=dict(version='v1',entries=[dict(d,id='1',created=1234)]))
   p.route('**/api/knowledge',store_memory)
   p.click('#memForm summary')
   p.fill('#memText','Store decisions in D1')
-  p.check('#memPin')
   p.click('#memSave')
-  p.wait_for_selector('#memList summary:has-text("Pinned")')
+  p.wait_for_selector('#memList summary:has-text("Saved")')
+  p.route('**/api/memory-timeline',lambda r:r.fulfill(json=dict(entries=[]) if 'target' in r.request.post_data_json else [dict(version='original',action='Starting point',count=0,created=0)]))
+  p.click('#memTimeline > summary')
+  p.click('#memVersions summary')
+  p.wait_for_selector('#memVersions :text("Empty memory")')
+  p.once('dialog',lambda d:d.accept())
+  p.click('#memVersions button')
+  p.wait_for_selector('#memStatus:text("Memory restored")')
+  assert p.inner_text('#memCount')=='0 / 40' and not p.locator('#memList summary').count()
   p.keyboard.press('Escape')
   select('alpha')
   assert p.input_value('#task')=='draft alpha' and 'answer 1' in p.inner_text('#thread')

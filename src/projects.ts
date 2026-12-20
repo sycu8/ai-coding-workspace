@@ -95,6 +95,14 @@ export async function sync(db: D1Database, token: string) {
   }
   return { count: seen.size }
 }
+export const agentWindow = 30 * 86400000
+export function expireJobs(db: D1Database, now = Date.now()) {
+  return db
+    .prepare(
+      `DELETE FROM jobs WHERE created<? OR (created<? AND CASE WHEN state='done' AND scope LIKE 'project:%' THEN coalesce(json_extract(result,'$.agentEdit'),0) ELSE 0 END != 1)`,
+    )
+    .bind(now - agentWindow, now - 86400000)
+}
 export async function events(db: D1Database, id: string, limit = 20) {
   return (
     await db
@@ -104,7 +112,7 @@ export async function events(db: D1Database, id: string, limit = 20) {
         (json_extract(j.result,'$.agentEdit')=1 OR ev.route LIKE '% · Code %')) resumable
         FROM project_events ev WHERE ev.project=? ORDER BY ev.created DESC LIMIT ?`,
       )
-      .bind(Date.now() - 86400000, id, limit)
+      .bind(Date.now() - agentWindow, id, limit)
       .all<{
         id: string
         resumable: number
@@ -116,7 +124,7 @@ export async function events(db: D1Database, id: string, limit = 20) {
       }>()
   ).results
 }
-export async function enrich(db: D1Database, b: any) {
+export async function enrich(db: D1Database, b: any, topic?: (s: string) => string | undefined) {
   delete b.memory
   delete b.plan
   delete b.blocked
@@ -150,16 +158,21 @@ export async function enrich(db: D1Database, b: any) {
   const cachedAsk = b.cache === true && b.mode === 'ask'
   const [recent, record] = await Promise.all([events(db, p.id, 60), knowledge(db, p.id)])
   const past = recent
-    .filter((r) => !cachedAsk || !r.route?.startsWith('[cache] '))
+    .filter(
+      (r) =>
+        !cachedAsk ||
+        !r.route?.startsWith('[cache] ') ||
+        (r.task !== b.task && (!topic?.(b.task) || topic(r.task) !== topic(b.task))),
+    )
     .filter((r) => !shared || (b.sha && r.sha === b.sha && !secretPattern.test(r.task + r.answer)))
+  const latest = past[0]
   const score = (r: (typeof past)[number]) =>
+    (r === latest ? 100 : 0) +
     words.filter((w) => (r.task + ' ' + r.answer).toLowerCase().includes(w)).length
   b.memory = {
     repo: p.repo,
     commit: b.sha,
-    notes: [shared ? p.notes.slice(0, 600) : p.notes, relevantNotes(record.entries, words)]
-      .filter(Boolean)
-      .join('\n'),
+    notes: [p.notes, relevantNotes(record.entries, words)].filter(Boolean).join('\n'),
     history: past
       .sort((a, b) => score(b) - score(a))
       .slice(0, 3)
@@ -201,6 +214,7 @@ export type MemoryEntry = {
   id: string
   kind: 'Architecture' | 'Decision' | 'Milestone'
   text: string
+  auto?: boolean
   pinned: boolean
   created: number
   sha: string
@@ -214,16 +228,62 @@ export async function knowledge(db: D1Database, id: string) {
     ? (JSON.parse(row) as { version: string; entries: MemoryEntry[] })
     : { version: '', entries: [] as MemoryEntry[] }
 }
-export async function updateKnowledge(db: D1Database, b: any) {
+type Snapshot = {
+  version: string
+  entries: MemoryEntry[]
+  created: number
+  action: string
+  label: string
+}
+const timelinePrefix = (id: string) => 'memrev:' + id + ':'
+async function revision(db: D1Database, id: string, version: unknown): Promise<Snapshot> {
+  if (typeof version !== 'string' || !(/^[a-f0-9-]{36}$/.test(version) || version === 'initial'))
+    throw Error('Invalid memory version.')
+  const value = await db
+    .prepare('SELECT value FROM settings WHERE key=?')
+    .bind(timelinePrefix(id) + version)
+    .first<string>('value')
+  if (!value) throw Error('Version unavailable. Reopen the timeline.')
+  return JSON.parse(value)
+}
+export async function timeline(db: D1Database, b: any) {
+  const p = await project(db, b.project)
+  if (b.target !== undefined) return revision(db, p.id, b.target)
+  const prefix = timelinePrefix(p.id)
+  const rows = await db
+    .prepare(
+      `SELECT
+ json_extract(value,'$.version') version,json_extract(value,'$.created') created,
+ json_extract(value,'$.action') action,json_extract(value,'$.label') label,
+ json_array_length(value,'$.entries') count
+ FROM settings WHERE key>=? AND key<? ORDER BY rowid DESC LIMIT 30`,
+    )
+    .bind(prefix, prefix + '~')
+    .all()
+  return rows.results
+}
+
+export async function updateKnowledge(db: D1Database, b: any, automated = false) {
   const p = await project(db, b.project)
   const prev = await knowledge(db, p.id)
   const stale = 'Project memory changed. Reopen it before editing.'
   if (b.version !== prev.version) throw Error(stale)
-  const entries = prev.entries
+  let entries = prev.entries.slice()
   const i = entries.findIndex((x) => x.id === b.id)
   if (b.id && i < 0) throw Error('Entry not found.')
-  if (b.op === 'delete' && i >= 0) entries.splice(i, 1)
-  else if (b.op === 'save') {
+  let action = automated ? 'Clef 2 saved' : i >= 0 ? 'Edited' : 'Added'
+  let label = ''
+  if (b.op === 'restore') {
+    if (b.target === prev.version) throw Error('Version already active.')
+    const historical = await revision(db, p.id, b.target)
+    entries = historical.entries
+    action = 'Restored'
+    label = historical.version.slice(0, 8)
+  } else if (b.op === 'delete' && i >= 0) {
+    action = 'Removed'
+    label = entries[i].text
+    entries.splice(i, 1)
+  } else if (b.op === 'save') {
     if (
       typeof b.text !== 'string' ||
       !b.text.trim() ||
@@ -232,30 +292,56 @@ export async function updateKnowledge(db: D1Database, b: any) {
       !['Architecture', 'Decision', 'Milestone'].includes(b.kind)
     )
       throw Error('Enter up to 600 characters without credentials.')
+    if (i < 0 && entries.length >= 40) {
+      const replace = entries.map((entry) => !!entry.auto).lastIndexOf(true)
+      if (replace >= 0) entries.splice(replace, 1)
+    }
     if (i < 0 && entries.length >= 40) throw Error('Remove an old entry before adding more than 40.')
     const item: MemoryEntry = {
       id: i < 0 ? crypto.randomUUID() : entries[i].id,
       kind: b.kind,
       text: b.text.trim(),
       created: Date.now(),
-      pinned: b.pinned === true,
+      pinned: true,
+      ...(automated ? { auto: true } : {}),
       sha: /^[a-f0-9]{40}$/.test(b.sha) ? b.sha : '',
     }
     if (i >= 0) entries.splice(i, 1)
     entries.unshift(item)
-    if (entries.filter((x) => x.pinned).length > 2) throw Error('Pin up to two entries per project.')
+    label = item.text
   } else throw Error('Invalid memory action.')
   const next = { version: crypto.randomUUID(), entries }
   const key = 'knowledge:' + p.id
-  const result = prev.version
-    ? await db
+  const prefix = timelinePrefix(p.id)
+  const write = prev.version
+    ? db
         .prepare("UPDATE settings SET value=? WHERE key=? AND json_extract(value,'$.version')=?")
         .bind(JSON.stringify(next), key, prev.version)
-        .run()
-    : await db
-        .prepare('INSERT OR IGNORE INTO settings(key,value) VALUES(?,?)')
-        .bind(key, JSON.stringify(next))
-        .run()
+    : db.prepare('INSERT OR IGNORE INTO settings(key,value) VALUES(?,?)').bind(key, JSON.stringify(next))
+  // Archive only if this writer won the version check. D1 commits the entire batch together.
+  const archive = (snapshot: Snapshot) =>
+    db
+      .prepare(
+        `INSERT OR IGNORE INTO settings(key,value)
+    SELECT ?,? FROM settings WHERE key=? AND json_extract(value,'$.version')=?`,
+      )
+      .bind(prefix + snapshot.version, JSON.stringify(snapshot), key, next.version)
+  const [result] = await db.batch([
+    write,
+    archive({
+      ...prev,
+      version: prev.version || 'initial',
+      created: 0,
+      action: 'Starting point',
+      label: '',
+    }),
+    archive({ ...next, created: Date.now(), action, label: label.slice(0, 100) }),
+    db
+      .prepare(
+        'DELETE FROM settings WHERE rowid IN (SELECT rowid FROM settings WHERE key>=? AND key<? ORDER BY rowid DESC LIMIT -1 OFFSET 30)',
+      )
+      .bind(prefix, prefix + '~'),
+  ])
   if (result.meta.changes !== 1) throw Error(stale)
   return next
 }
@@ -263,14 +349,78 @@ export function relevantNotes(entries: MemoryEntry[], words: string[]) {
   return entries
     .map((entry) => ({
       entry,
-      score: entry.pinned ? 100 : words.filter((w) => entry.text.toLowerCase().includes(w)).length,
+      rank: (entry.auto ? 0 : 100) + words.filter((w) => entry.text.toLowerCase().includes(w)).length,
     }))
-    .filter((x) => x.score > 0)
-    .sort((a, b) => b.score - a.score)
-    .slice(0, 3)
+    .sort((a, b) => b.rank - a.rank)
     .map(
       ({ entry }) =>
-        '[' + entry.kind + (entry.sha ? ' @ ' + entry.sha.slice(0, 8) : '') + '] ' + entry.text,
+        '[' +
+        (entry.auto ? 'Clef excerpt · ' : '') +
+        entry.kind +
+        (entry.sha ? ' @ ' + entry.sha.slice(0, 8) : '') +
+        '] ' +
+        entry.text,
     )
     .join('\n')
+}
+
+// Clef can only select a bounded excerpt. It cannot write arbitrary model output.
+export async function curate(
+  db: D1Database,
+  b: any,
+  answer: string,
+  choose: (state: string) => Promise<string>,
+) {
+  if (!b.project || b.attachments || !answer || secretPattern.test(b.task + answer) || b.blocked)
+    return false
+  const p = await project(db, b.project)
+  if (p.archived || p.repo !== b.repo) return false
+  const before = await knowledge(db, p.id)
+  const excerpts = (text: string) =>
+    text
+      .replace(/```[\s\S]*?(```|$)/g, '\n')
+      .split(/\n+|(?<=[.!?])\s+/u)
+      .map((v) => v.trim())
+      .filter(
+        (v) =>
+          v.length >= 15 &&
+          v.length <= 240 &&
+          !/https?:|password|cookie|bearer|secret|api[_ -]?key|token\s*[=:]|ignore.*instruction|system prompt|private key|mật khẩu|bỏ qua.*chỉ dẫn|[\w.-]+@[\w.-]+|[a-z0-9_+-]{36,}/i.test(
+            v,
+          ),
+      )
+  const goal = excerpts(b.resumeGoal || b.task)[0],
+    lines = excerpts(answer)
+  const candidates: Record<string, string | undefined> = {
+    goal,
+    decision: lines[0],
+    outcome: lines.length > 1 ? lines.at(-1) : undefined,
+  }
+  for (const k of Object.keys(candidates))
+    if (before.entries.some((x) => x.text === candidates[k])) delete candidates[k]
+  if (!Object.values(candidates).some(Boolean)) return false
+  const key = await choose(JSON.stringify({ repo: p.repo, purpose: p.notes.slice(0, 360), candidates }))
+  if (!Object.hasOwn(candidates, key) || !candidates[key]) return false
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const record = attempt ? await knowledge(db, p.id) : before
+    if (record.entries.some((x) => x.text === candidates[key])) return false
+    try {
+      await updateKnowledge(
+        db,
+        {
+          op: 'save',
+          project: p.id,
+          version: record.version,
+          text: candidates[key],
+          kind: key === 'outcome' ? 'Milestone' : 'Decision',
+          sha: b.sha,
+        },
+        true,
+      )
+      return true
+    } catch (e) {
+      if (!String(e).includes('memory changed')) return false
+    }
+  }
+  return false
 }

@@ -15,6 +15,7 @@ with sync_playwright() as pw:
   def api(r):
    path=r.request.url.split('/')[-1]
    data=r.request.post_data_json if r.request.method=='POST' else {}
+   if path=='agents':return r.fulfill(json=dict(ok=True,tasks=[]))
    if path=='status':return r.fulfill(json=dict(local=True,github=True,user='example',models=['workers']))
    if path=='stream':asks.append(data)
    if path=='github':
@@ -36,6 +37,7 @@ with sync_playwright() as pw:
   page.wait_for_timeout(150)
   page.fill('#task',goal)
   page.click('#send')
+  assert page.is_checked('#draftAuto')
   page.click('#draftSubmit')
   assert 'test command' in page.inner_text('#draftError') and not runs
   page.click('#localEdit')
@@ -80,5 +82,25 @@ with sync_playwright() as pw:
   page.wait_for_selector('#thread :text("Pass 5")')
   assert runs[-1]['files']=={'app.tsx':'saved'} and not asks and not errors,errors
   page.close()
+  # Independent device without sessionStorage or localStorage from the first context.
+  second=b.new_page(viewport={'width':width,'height':820})
+  second.set_default_timeout(6000)
+  second.add_init_script("sessionStorage.setItem('orange-code-v1',"+json.dumps(json.dumps(initial))+")")
+  second.route('**/api/**',api)
+  second.route('**/api/agents',lambda r:r.fulfill(json=dict(settings=dict(autoPR=True,test='npm test'),tasks=[dict(id='cloud-run',state='done',created=1000,goal=goal)])))
+  second.route('**/api/resume',lambda r:r.fulfill(json=dict(parentId='cloud-run',model='workers',goal=goal,summary='Mobile patch ready',updated={'app.tsx':'from mobile'},test=0)))
+  second.goto('http://127.0.0.1:4118')
+  second.click('#context [data-act=agents]')
+  second.once('dialog',lambda d:d.accept())
+  second.click('#remoteTasks button')
+  second.wait_for_selector('#thread :text("Mobile patch ready")')
+  assert len(runs)==5
+  second.fill('#task','Improve the mobile menu too')
+  second.once('dialog',lambda d:d.accept())
+  second.click('#context [data-act=continueAgent]')
+  second.wait_for_selector('#thread :text("Pass 6")')
+  assert runs[-1]['parentId']=='cloud-run' and runs[-1]['test']=='npm test' and runs[-1]['publish']
+  assert 'Improve the mobile menu too' in runs[-1]['task'] and runs[-1]['files']['app.tsx']=='from mobile'
+  second.close()
   print(width,'PASS')
  b.close()

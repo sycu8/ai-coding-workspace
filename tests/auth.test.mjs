@@ -15,7 +15,8 @@ test('Worker Access JWT, origin and isolation', async () => {
       .replace(
         'async alarm(){',
         `async alarm(){
-      this.env.AI={run:async(model,q)=>q.questions?{answers:{tests:0.99,performance:0.9},usage:{input_tokens:10}}:{response:'Mock answer',usage:{input_tokens:12,output_tokens:2}}}
+      this.env.AI={run:async(model,q)=>q.messages?.[1]?.content.includes('Device transfer fixture')?
+        {response:JSON.stringify({summary:'Changed app.tsx',edits:[{path:'app.tsx',before:'initial',after:'revised'}]}),usage:{input_tokens:8,output_tokens:4}}:q.questions?{answers:{tests:0.99,performance:0.9},usage:{input_tokens:10}}:{response:'Mock answer',usage:{input_tokens:12,output_tokens:2}}}
       await new Promise(resolve=>setTimeout(resolve,150))
     `,
       )
@@ -28,6 +29,7 @@ test('Worker Access JWT, origin and isolation', async () => {
       // Keep request mocks isolated from pending Durable Object alarms.
       env=Object.create(env)
       env.AI={run:async(model,q)=>{
+       if(q.questions?.memory)return {answers:{memory:{choice:q.state.includes('Mobile first for this project')?'goal':'skip'}},usage:{input_tokens:5}}
        if(q.questions?.web)return {answers:{web:{choice:q.state==='news'?'yes':'no'}},usage:{input_tokens:3}}
        if(q.messages?.[0]?.content?.startsWith('Write a concise research report'))return {response:'Research result',usage:{input_tokens:10,output_tokens:2}}
        if(q.messages?.[1]?.content?.[0]?.text?.includes('Public result'))return {response:'Combined answer [1]',usage:{input_tokens:20,output_tokens:3}}
@@ -50,6 +52,10 @@ test('Worker Access JWT, origin and isolation', async () => {
          if(provider==='openai')return Response.json({output_text:JSON.stringify({notes:{title:'text'}})})
          if(!JSON.stringify(query).includes('notes')) throw Error('no draft')
          return Response.json({choices:[{message:{content:JSON.stringify({notes:{title:'text',count:'integer'}})}}]})
+       }
+       if(query.messages?.[1]?.content.includes('Check inherited decisions')){
+         const m=JSON.parse(query.messages[1].content).projectMemory
+         if(!m.notes.includes('Mobile first for this project')||!m.notes.includes('Keep tests small')||!m.history[0][1].includes('Mobile first'))throw Error('Incomplete project memory')
        }
        if(query.messages?.[1]?.content.includes('Attachment test')){
          const content=JSON.parse(query.messages[1].content)
@@ -491,6 +497,62 @@ test('Worker Access JWT, origin and isolation', async () => {
       assert.equal((await post('resume', { ...prior, ...change })).status, 400)
     await db.prepare('UPDATE jobs SET created=0 WHERE id=?').bind(prior.id).run()
     assert.equal((await post('resume', prior)).status, 400)
+    const device = { ...prior, id: 'new-device' }
+    const settings = { test: 'npm test', autoPR: true }
+    assert.equal((await post('agents', { ...device, settings })).ok, true)
+    assert.deepEqual((await (await post('agents', device)).json()).settings, settings)
+    assert.equal((await post('agents', { ...device, repo: 'other/example' })).status, 400)
+    assert.equal(
+      (await post('agents', { ...device, settings: { ...settings, test: 'sk-' + 'z'.repeat(32) } }))
+        .status,
+      400,
+    )
+    const running = {
+      repo: device.repo,
+      sha: device.sha,
+      mode: 'edit',
+      task: 'Fix project',
+      files: { 'app.tsx': 'private source' },
+    }
+    await db
+      .prepare("INSERT INTO jobs(id,created,state,scope,request) VALUES(?,?,'running','project:11',?)")
+      .bind(device.id, Date.now(), JSON.stringify(running))
+      .run()
+    const remote = await (await post('agents', device)).json()
+    assert.equal(remote.tasks[0].state, 'running')
+    assert.doesNotMatch(JSON.stringify(remote), /private source/)
+    assert.deepEqual((await (await post('agents', { ...device, sha: 'b'.repeat(40) })).json()).tasks, [])
+    const done = {
+      repo: device.repo,
+      baseSha: device.sha,
+      agentEdit: true,
+      agentModel: 'workers',
+      originalGoal: running.task,
+      updated: { 'app.tsx': 'fixed' },
+      carried: { 'old.ts': 'earlier' },
+      test: { exit: 0 },
+      pr: { url: 'https://github.com/sycu8/demo/pull/5' },
+    }
+    await db
+      .prepare("UPDATE jobs SET state='done',request=NULL,result=? WHERE id=?")
+      .bind(JSON.stringify(done), device.id)
+      .run()
+    await db
+      .prepare('UPDATE jobs SET created=? WHERE id=?')
+      .bind(Date.now() - 29 * 86400000, device.id)
+      .run()
+    const handoff = await (await post('resume', device)).json()
+    assert.deepEqual(handoff.updated, { 'app.tsx': 'fixed', 'old.ts': 'earlier' })
+    assert.equal(handoff.parentId, device.id)
+    assert.equal(handoff.pr, done.pr.url)
+    assert.equal((await (await post('agents', device)).json()).tasks[0].test, 0)
+    await db
+      .prepare('UPDATE jobs SET created=? WHERE id=?')
+      .bind(Date.now() - 31 * 86400000, device.id)
+      .run()
+    assert.equal((await post('resume', device)).status, 400)
+    assert.deepEqual((await (await post('agents', device)).json()).tasks, [])
+    await db.prepare('DELETE FROM jobs WHERE id=?').bind(device.id).run()
     const attached = {
       project: '11',
       repo: 'sycu8/demo',
@@ -526,6 +588,51 @@ test('Worker Access JWT, origin and isolation', async () => {
       await post('project-history', { project: '11', query: 'getOrderTotal' })
     ).json()
     assert.ok(matches.some((row) => row.task === 'Explain getOrderTotal'))
+    await ask('Mobile first for this project')
+    for (let n = 0; n < 30; n++) {
+      const record = (await (await post('project', { id: '11' })).json()).knowledge
+      if (record.entries.some((item) => item.auto && item.text === 'Mobile first for this project'))
+        break
+      await new Promise((resolve) => setTimeout(resolve, 30))
+    }
+    const inherited = (await (await post('project', { id: '11' })).json()).knowledge
+    assert.ok(
+      inherited.entries.some((item) => item.auto && item.text === 'Mobile first for this project'),
+    )
+    assert.match(await ask('Check inherited decisions'), /grok/)
+    // Fire a real local Durable Object alarm and stop observing the original client.
+    const input = {
+      project: '11',
+      sha: 'a'.repeat(40),
+      repo: 'sycu8/demo',
+      mode: 'edit',
+      model: 'gemma',
+      task: 'Device transfer fixture',
+      files: { 'app.tsx': 'initial', 'lib.ts': 'prior edit' },
+      dirtyPaths: ['lib.ts'],
+      focus: 'app.tsx',
+      history: '',
+      test: '',
+    }
+    const started = await (await post('run', input)).json()
+    assert.ok(started.id)
+    let task
+    for (let n = 0; n < 80; n++) {
+      task = (await (await post('agents', input)).json()).tasks.find((t) => t.id === started.id)
+      if (task?.state === 'done') break
+      await new Promise((resolve) => setTimeout(resolve, 50))
+    }
+    assert.equal(task?.state, 'done')
+    const cloudSnapshot = await (
+      await post('resume', { project: input.project, repo: input.repo, sha: input.sha, id: started.id })
+    ).json()
+    assert.deepEqual(cloudSnapshot.updated, { 'app.tsx': 'revised', 'lib.ts': 'prior edit' })
+    assert.equal(cloudSnapshot.model, 'gemma')
+    assert.equal(cloudSnapshot.parentId, started.id)
+    assert.equal(
+      (await post('run', { ...input, parentId: started.id, resumeGoal: 'Unrelated goal' })).status,
+      400,
+    )
   } finally {
     await mf.dispose()
   }
