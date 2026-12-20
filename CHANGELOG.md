@@ -1,3 +1,9 @@
+# Orange Code v1.18.0
+
+- Let Clef 2 plan browser checks from rendered controls and task focus when a project has no saved flow.
+- Exercise search, checkboxes, native disclosures, tabs and expandable panels. Report responsive fallbacks in Activity.
+- Preserve the same plan through a repair. Keep owner-defined steps first and use basic checks in savings mode.
+
 # Orange Code v1.17.0
 
 - Save up to eight browser steps per project. Check input, clicks, visibility and checked states at four viewport widths.
