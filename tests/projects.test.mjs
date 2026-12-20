@@ -138,6 +138,7 @@ test('D1 project memory isolation, rename, file selection, team handoff in both 
               : ['openai', 'grok'],
         )
         assert.equal(r.updated['page.js'], 'new')
+        assert.equal(r.test, null)
         assert.equal(r.approved, true)
       }
   } finally {

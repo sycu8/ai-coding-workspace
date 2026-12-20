@@ -215,8 +215,9 @@ with sync_playwright() as pl:
   select('beta')
   p.fill('#task','edit README.md')
   assert p.inner_text('#mode')=='Agent'
-  p.once('dialog',lambda d:d.accept())
+  # Editing alone does not authorize a PR.
   p.click('#send')
+  p.click('#localEdit')
   p.wait_for_selector('#thread :text("work 2")')
   select('alpha')
   p.wait_for_selector('#thread :text("work 1")')

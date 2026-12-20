@@ -538,7 +538,11 @@ async function generate(e: Env, b: any, stream = false, deferTests = false): Pro
     edits = result.edits
     const next = apply(files, result.edits)
     for (let p of Object.keys(next)) if (next[p] !== files[p]) updated[p] = next[p]
-    if (!deferTests && Object.keys(updated).length) {
+    if (
+      !deferTests &&
+      Object.keys(updated).length &&
+      (b.test?.trim() || (!b.project && Object.hasOwn(next, 'index.html')))
+    ) {
       try {
         test = await runShell(e, next, b.test || 'test -s index.html && grep -qi "<html" index.html')
       } catch {
@@ -775,6 +779,8 @@ export class Agent extends DurableObject<Env> {
       }
       delete result.patches
       result.task = b.task.slice(0, 120)
+      result.agentEdit = b.mode === 'edit'
+      if (b.mode === 'edit') result.originalGoal = (b.resumeGoal || b.task).slice(0, 4800)
       result.baseSha = b.sha
       const gitKey = b.publish ? await githubKey(this.env) : ''
       if (
@@ -1526,6 +1532,12 @@ export default {
           throw Error(
             'Team coding requires a connected repository, clean snapshot, test command and explicit draft PR request.',
           )
+        if (
+          typeof b.resumeGoal !== 'string' ||
+          b.resumeGoal.length > 4800 ||
+          secretPattern.test(b.resumeGoal)
+        )
+          delete b.resumeGoal
         delete b.patch
         delete b.scheduled
         delete b.scheduleId
@@ -1609,6 +1621,35 @@ export default {
         if (!row || !['running', 'queued'].includes(row.state))
           return new Response(null, { status: 204 })
         return e.AGENT.get(e.AGENT.idFromName(b.id)).fetch('https://agent/events')
+      }
+      if (u.pathname === '/api/resume') {
+        const p = await project(e.DB, b.project)
+        if (p.repo !== b.repo || p.archived || !/^[0-9a-f]{40}$/.test(b.sha))
+          throw Error('Refresh the project first.')
+        const row = await e.DB.prepare(
+          `SELECT j.result,ev.task FROM jobs j JOIN project_events ev ON ev.id=j.id AND ev.project=? WHERE j.id=? AND j.scope=? AND j.state='done' AND j.created>? AND ev.sha=?`,
+        )
+          .bind(p.id, b.id, 'project:' + p.id, Date.now() - 86400000, b.sha)
+          .first<{ result: string; task: string }>()
+        if (!row) throw Error('Agent snapshot expired or the revision changed. Open the original task.')
+        const result = JSON.parse(row.result)
+        if (
+          result.baseSha !== b.sha ||
+          !(
+            result.agentEdit === true ||
+            (result.agentEdit == null &&
+              result.edits === undefined &&
+              result.route?.includes(' · Code '))
+          )
+        )
+          throw Error('No matching Agent edit.')
+        return json({
+          task: row.task,
+          goal: result.originalGoal || row.task,
+          summary: result.summary,
+          updated: clean(result.updated),
+          pr: result.pr?.url,
+        })
       }
       if (u.pathname === '/api/job') {
         if (b.cancel)

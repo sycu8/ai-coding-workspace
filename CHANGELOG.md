@@ -1,3 +1,9 @@
+# Orange Code v1.9.1
+
+- Choose Edit only or Run & draft PR from a new project. Review changes and request a tested draft from chat.
+- Continue an Agent task with its original goal and current files. Confirm recovery of recent changes on the same project and revision.
+- Skip the sample HTML check for repositories without a configured test command. Never report an untested patch as passing.
+
 # Orange Code v1.9.0
 
 - Attach up to five read-only files in chat by dropping, pasting or choosing them. Review media individually.
