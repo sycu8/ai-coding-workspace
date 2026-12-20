@@ -29,7 +29,12 @@ test('Worker Access JWT, origin and isolation', async () => {
       // Keep request mocks isolated from pending Durable Object alarms.
       env=Object.create(env)
       env.AI={run:async(model,q)=>{
-       if(q.questions?.memory)return {answers:{memory:{choice:q.state.includes('Mobile first for this project')?'goal':'skip'}},usage:{input_tokens:5}}
+       if(q.questions?.memory)return {answers:{memory:{choice:q.state.includes('Mobile first for this project')||q.state.includes('Desktop first for this project')?'goal':'skip'}},usage:{input_tokens:5}}
+       if(q.questions?.pair0){
+         const {current,previous}=JSON.parse(q.state)
+         if(current==='Desktop first for this project'&&previous.length===1&&previous[0]==='Mobile first for this project')return {answers:{pair0:{choice:'superseded'}},usage:{input_tokens:12}}
+         throw Error('Wrong consolidation scope')
+       }
        if(q.questions?.web)return {answers:{web:{choice:q.state==='news'?'yes':'no'}},usage:{input_tokens:3}}
        if(q.messages?.[0]?.content?.startsWith('Write a concise research report'))return {response:'Research result',usage:{input_tokens:10,output_tokens:2}}
        if(q.messages?.[1]?.content?.[0]?.text?.includes('Public result'))return {response:'Combined answer [1]',usage:{input_tokens:20,output_tokens:3}}
@@ -53,7 +58,7 @@ test('Worker Access JWT, origin and isolation', async () => {
          if(!JSON.stringify(query).includes('notes')) throw Error('no draft')
          return Response.json({choices:[{message:{content:JSON.stringify({notes:{title:'text',count:'integer'}})}}]})
        }
-       if(query.messages?.[1]?.content.includes('Check inherited decisions')){
+       if(query.messages?.[1]?.content.includes('Check inherited decisions')&&JSON.parse(query.messages[1].content).task==='Check inherited decisions'){
          const m=JSON.parse(query.messages[1].content).projectMemory
          if(!m.notes.includes('Mobile first for this project')||!m.notes.includes('Keep tests small')||!m.history[0][1].includes('Mobile first'))throw Error('Incomplete project memory')
        }
@@ -611,6 +616,49 @@ test('Worker Access JWT, origin and isolation', async () => {
       inherited.entries.some((item) => item.auto && item.text === 'Mobile first for this project'),
     )
     assert.match(await ask('Check inherited decisions'), /grok/)
+    await ask('Desktop first for this project')
+    let dashboard
+    for (let n = 0; n < 30; n++) {
+      dashboard = await (await post('project', { id: '11' })).json()
+      if (dashboard.knowledge.entries.some((x) => x.text === 'Desktop first for this project')) break
+      await new Promise((resolve) => setTimeout(resolve, 30))
+    }
+    assert.equal(dashboard.progress.total >= 0, true)
+    assert.equal(
+      dashboard.knowledge.entries.some((x) => x.text === 'Mobile first for this project'),
+      false,
+    )
+    assert.equal(
+      dashboard.knowledge.entries.some(
+        (x) => x.kind === 'Goal' && x.text === 'Desktop first for this project',
+      ),
+      true,
+    )
+    assert.equal(
+      dashboard.knowledge.entries.some((x) => !x.auto && x.text === 'Keep tests small'),
+      true,
+    )
+    const shared = await (
+      await post('global-memory', {
+        op: 'share',
+        project: '11',
+        version: '',
+        reviewed: true,
+        text: 'Use retries only for idempotent requests.',
+      })
+    ).json()
+    assert.equal(shared.items[0].own, true)
+    assert.equal(
+      (
+        await post('global-memory', {
+          op: 'revoke',
+          project: '11',
+          version: shared.version,
+          id: shared.items[0].id,
+        })
+      ).status,
+      200,
+    )
     // Fire a real local Durable Object alarm and stop observing the original client.
     const input = {
       project: '11',

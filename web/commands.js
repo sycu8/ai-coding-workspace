@@ -3,7 +3,7 @@ export function commands({ dialog, popup, state, icon, latest, mobile, publicDem
     ['mobileterm', 'Terminal', 'SquareTerminal'],
     ['changes', 'Changes & diff', 'GitCompare'],
     ['projects', 'Switch project', 'GitBranch'],
-    ['memory', 'Project memory', 'History'],
+    ['memory', 'Project Brain · Memory', 'History'],
     ['copyLatest', 'Copy last answer', 'FileText'],
     ['rememberLatest', 'Remember last answer', 'MessageSquare'],
     ['center', 'Control center', 'AppWindow'],
