@@ -48,7 +48,7 @@ Each GitHub repository gets its own project. Pick a file and try a focused reque
 
 **Workers AI** uses local rules to avoid a paid classification request. Ask defaults to Workers AI. In Agent mode with both provider keys saved, **GPT + Grok** uses GPT-6.3 Astra to plan, Grok 4.7 to edit and Gemma to review. Quota errors can hand the task to the other provider before falling back to Workers AI. A manual selection takes priority. Choose **Workers AI** for Gemma planning and review with GLM edits. On a quota error before output starts, GLM or Granite can fall back to Gemma. Select **Auto · All** to make configured external providers available for supported tasks.
 
-**Adaptive routing** applies to Auto. Clef 2 classifies the task when external keys are available. Simple tasks prefer Workers AI. Hard tasks prefer available external models. Planning and coding share one classification. Ranking uses priced project calls for the same task type over the last seven days within the current Vietnam billing month. It requires at least three completed samples per candidate and at least two eligible candidates including the default. It weighs cost, latency and ratings at 50/30/20 for simple tasks and 25/30/45 for hard tasks. Ask latency includes time to first token when available. Missing telemetry keeps the default. Quota failover still applies.
+**Adaptive routing** applies to Auto. A local rule handles simple greetings, short translations and definitions on a fresh turn. Clef 2 classifies other tasks when external keys are available. Simple tasks prefer Workers AI. Hard tasks prefer available external models. Planning and coding share one classification. Ranking uses priced project calls for the same task type over the last seven days within the current Vietnam billing month. It requires at least three completed samples per candidate and at least two eligible candidates including the default. It weighs cost, latency and ratings at 50/30/20 for simple tasks and 25/30/45 for hard tasks. Ask latency includes time to first token when available. When Ask has insufficient data, a recent benchmark can break the tie only if each candidate finished all three prompts, answered both deterministic questions correctly and reported costs and first-token times. Otherwise routing keeps the default. Quota failover still applies.
 
 | Task | Default model | USD / million input | USD / million output |
 | --- | --- | ---: | ---: |
@@ -84,6 +84,12 @@ Workers AI receives the preview, private prompt and dated briefing for synthesis
 
 Media previews use multipart JPEG and WAV uploads. Access, origin, size and format checks still apply. If Cloudflare challenges an upload, keep the dialog open, open the workspace in a separate tab and retry. The app does not automatically resend media.
 
+## Output budgets and benchmarks
+
+Ask defaults to a concise response. Request a detailed explanation when needed. The maximum generation budget is 512 tokens for short answers, 1,536 for ordinary questions, 3,072 for complex questions and 8,192 for explicit long answers. Savings mode caps Ask at 1,024. Provider limits and reasoning tokens can reduce visible output. A truncated response is marked and excluded from cache. Edits use up to 4,096 tokens and planning and review use up to 1,024 each.
+
+**Performance & costs → Model benchmarks** shows the most recent comparison. The optional four-model suite uses three public prompts, a 512-token limit per request and no fallback. It saves metrics and exact-match results. Generated code is never executed or scored. The suite stays off unless explicitly armed by an operator for one run. An atomic claim prevents duplicate runs. It reserves at least $0.15 per request against a $2 estimated budget and checks remaining capacity before each round. Provider billing is separate. A missing usage field means unknown cost.
+
 ## Context compression and semantic cache
 
 To opt all existing projects into semantic caching once, run the following statement in the workspace D1 database. It replaces existing cache choices. Users can change their project preferences afterward.
@@ -94,9 +100,9 @@ INSERT OR REPLACE INTO settings(key,value) SELECT 'cacheMode:'||id,'semantic' FR
 
 Open **Control center → Cache and MCP**. Compression is on by default. Ask can narrow long files around explicit identifiers, marking omitted lines and keeping nearby declarations. Broad requests keep the normal context window. Compression removes repeated prose and duplicate memory entries. Edit requests keep original source windows. The response label reports removed characters, not billed tokens. Disable compression when examining distant dependencies.
 
-Newly synced projects default to semantic and exact caching. Existing projects retain their settings. Use the cache controls to disable either semantic matching or all caching. The cache can reuse the first Ask response in a fresh project chat for one hour with Auto or Workers AI. Exact hits require no model call. Matching includes the selected model mode, repo, revision, open file digest, focus, compression setting, notes, relevant project history and vector snapshot revision. Cacheable exchanges stay out of subsequent cache lookup history. Clear project cache removes cached responses and embeddings for that project. It does not delete project history.
+Newly synced projects default to semantic and exact caching. Existing projects retain their settings. Use the cache controls to disable either semantic matching or all caching. The cache can reuse project Ask responses for one hour, including manually selected models. Follow-ups require identical supplied history. Exact hits require no model call. Matching includes the selected model mode, repo, revision, open file digest, focus, compression setting, notes, relevant project history and vector snapshot revision. Cacheable exchanges stay out of subsequent cache lookup history. Clear project cache removes cached responses and embeddings for that project. It does not delete project history.
 
-**Reuse close paraphrases automatically** applies to supported English and Vietnamese explanation requests. The subject must match, including identifiers, paths and numbers. BGE-M3 cosine similarity must reach 0.96. This is a heuristic. Embeddings are metered and stored lazily in D1. A missing or invalid embedding falls back to normal generation. Manual search shows broader matches for review. Follow-up turns, background agents, edits and publishing never use automatic answer replay.
+**Reuse close paraphrases automatically** applies to supported English and Vietnamese explanation requests. The subject must match, including identifiers, paths and numbers. BGE-M3 cosine similarity must reach 0.96. This is a heuristic. Embeddings are metered and stored lazily in D1. A missing or invalid embedding falls back to normal generation. Manual search shows broader matches for review. Follow-ups only allow exact matches. Attachments, background agents, edits and publishing bypass automatic answer replay.
 
 Control center → Costs shows cache performance by repository for today, 7 days or 30 days in Vietnam time. Hit rate counts exact and semantic hits divided by eligible lookups. Reused tokens sum original provider input and output usage once per hit. Hits missing either count contribute only to hit rate. Embedding tokens are separate. These figures do not predict the exact size or price of a fresh generation.
 
@@ -129,13 +135,21 @@ Choose **Control center → Queue → Team coding** with a saved GitHub credenti
 
 The coordinator checks the combined files once, verifies the GitHub snapshot and creates a separate branch per contributor with changes. A multi-parent commit joins the patches on an integration branch and opens one draft PR. Partial results, conflicting ownership, local changes and failed checks block publication. A GitHub failure or cancellation after publication starts may leave branches for review. GitHub workflows can run on branch creation. Merge and deployment remain owner decisions.
 
-The queue polls every two seconds during active work. Each specialist shows its assignment, state, model, reported tokens and estimated cost. Separate routing, embedding and synthesis calls are excluded from the specialist totals. Open Costs for project usage.
+The active chat streams agent stages over SSE and falls back to polling on disconnect. The queue overview refreshes every two seconds during active work. Each specialist shows its assignment, state, model, reported tokens and estimated cost. Separate routing, embedding and synthesis calls are excluded from the specialist totals. Open Costs for project usage.
 
 ## Workspace navigation
 
 Press **Ctrl/⌘ + Shift + P** or open the search icon to find a command or a file by name. Use the arrow keys and Enter to choose a result. On a phone, tap **More** for the same search, including Terminal and Changes & diff. Use **+** beside the prompt for attachments and on-demand Standard or Deep research.
 
 Switch projects from the repository name. Each open project keeps its draft, selected model, mode, terminal output and editor tab in this browser session. Save edits before reloading or signing out.
+
+## Attach files in chat
+
+Drop files into the composer, paste from the clipboard, or choose **+ → Attach files**. Remove individual files with ×. Attach up to five items per draft. Code and UTF-8 text files can be up to 55 KB each. PDF, DOCX, XLSX and CSV files can be up to 8 MB each. Documents are extracted on the Worker after you press Send. The selected model receives excerpts, the question and recent chat context. Use a new conversation to avoid sending earlier turns.
+
+Requests with attachments use read-only Ask. The app divides 8,000 characters across the files, or 3,600 in savings mode. Longer texts are shortened from the end. For longer document comparisons use Standard or Deep research. Media opens in AI Studio for individual review. Remove media from a mixed batch before sending the text files.
+
+Attachment requests skip repository retrieval, project history writes and response caching. Usage is metered. The original files stay out of the repository and browser session storage. Answers can quote the files and remain in the conversation. To edit code, choose **+ → Import code into workspace** separately.
 
 ## Smart Composer
 

@@ -16,3 +16,39 @@ export function localRoute(mode: string, task: string, hasFiles: boolean) {
     return 'glm'
   return 'granite'
 }
+
+// Never send an uncertain classification straight to a paid external model.
+export function simpleLocal(task: string, history: string, mode: string) {
+  if (
+    mode !== 'ask' ||
+    history ||
+    task.length > 180 ||
+    /[\n;]|architecture|security|debug|migrat|across|trade.?off|compare|multiple|phân tích|kiến trúc|so sánh/i.test(
+      task,
+    )
+  )
+    return false
+  return (
+    /^(?:hello|hi|xin chào|thanks|cảm ơn)[.! ]*$/i.test(task.trim()) ||
+    /^(?:what is|define|translate|dịch|định nghĩa|giải thích ngắn gọn|briefly explain)\s+[^?]{2,96}\??$/i.test(
+      task.trim(),
+    )
+  )
+}
+export function outputBudget(mode: string, task: string, saving: boolean, hard = false) {
+  if (mode === 'plan' || mode === 'review') return saving ? 512 : 1024
+  if (mode !== 'ask') return saving ? 2048 : 4096
+  if (/\b(brief|short|concise|one sentence|tl;dr)\b|ngắn gọn|tóm tắt/i.test(task)) return 512
+  if (saving) return 1024
+  if (
+    /\b(comprehensive|detailed|complete|full|in depth|exhaustive|long form)\b|chi tiết|đầy đủ|toàn bộ|chuyên sâu/i.test(
+      task,
+    )
+  )
+    return 8192
+  return hard ||
+    task.length > 600 ||
+    /\b(architect|architecture|debug|plan|design|compare)\b|kiến trúc|kế hoạch|so sánh/i.test(task)
+    ? 3072
+    : 1536
+}

@@ -688,7 +688,7 @@ export function center(ctx, initial = 'home') {
       const cache = panel(
         box,
         'Context compression and cache',
-        'Cache the first Ask response in a new project chat for one hour. Select Auto or Workers AI. Start a new chat with caching off for a fresh answer.',
+        'Reuse matching project answers for one hour. Follow-ups require identical context. Paraphrases are checked only on the first turn. Turn caching off for fresh answers.',
       )
       const opt = field(
         cache,

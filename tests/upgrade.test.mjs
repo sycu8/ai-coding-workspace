@@ -173,3 +173,38 @@ test('provision private app with optional services, prevent collisions and fail 
     global.fetch = original
   }
 })
+
+import { outputBudget, simpleLocal } from '../src/economy.ts'
+import { Stages } from '../src/events.ts'
+import { progress } from '../web/events.js'
+test('Output adapts to intent, savings and explicit detail. Uncertain classifications defer to Clef.', () => {
+  assert.equal(outputBudget('ask', 'short answer', false), 512)
+  assert.equal(outputBudget('ask', 'giải thích chi tiết', false), 8192)
+  assert.equal(outputBudget('ask', 'detailed example', true), 1024)
+  assert.equal(outputBudget('ask', 'plan changes', false), 3072)
+  assert.equal(outputBudget('edit', 'short', false), 4096)
+  assert.ok(simpleLocal('What is HTTP?', '', 'ask'))
+  assert.ok(!simpleLocal('What is the security impact?', '', 'ask'))
+  assert.ok(!simpleLocal('hello', 'prior', 'ask'))
+  assert.ok(!simpleLocal('hello', '', 'edit'))
+})
+test('Agent stream handles events, completion and subscriber disconnect', async () => {
+  const feed = new Stages()
+  const original = global.fetch
+  try {
+    global.fetch = async () => feed.open()
+    const stream = progress('test', new AbortController().signal)
+    const first = stream.next()
+    feed.send('edit')
+    assert.equal((await first).value, 'edit')
+    feed.send('review')
+    feed.send()
+    assert.equal((await stream.next()).value, 'review')
+    assert.equal((await stream.next()).done, true)
+    const other = feed.open()
+    await other.body.cancel()
+    feed.send('repair')
+  } finally {
+    global.fetch = original
+  }
+})

@@ -1728,3 +1728,35 @@ pre {
     font-size: 16px;
   }
 }
+#attachments:not(:empty) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  max-height: 115px;
+  overflow: auto;
+  margin: 6px 0;
+}
+#attachments > span {
+  display: flex;
+  align-items: center;
+  max-width: 100%;
+  background: #f6f6f3;
+  border-radius: 10px;
+  padding-left: 8px;
+  font-size: 12px;
+}
+#attachments > span > :first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  display: block;
+  min-width: 0;
+}
+#attachments button {
+  min-height: 36px;
+  min-width: 36px;
+}
+#attachments small {
+  width: 100%;
+  color: #666;
+}

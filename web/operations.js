@@ -349,7 +349,7 @@ export function queue(box, ctx, { add, field, button, panel }) {
 }
 
 export function cacheReport(box, data, { add, panel }) {
-  const card = panel(box, 'Cache performance', 'First Ask lookups only · Vietnam time')
+  const card = panel(box, 'Cache performance', 'Eligible Ask lookups · Vietnam time')
   card.classList.add('cacheReport')
   const controls = add(card, 'div', '', 'costControls')
   const repo = picker(add, controls, 'Repository', [

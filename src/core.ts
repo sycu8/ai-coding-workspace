@@ -40,14 +40,16 @@ export function clean(files: Files) {
 }
 export function context(files: Files, focus: string, task: string, limit = 9500) {
   const words = [...new Set(task.toLowerCase().match(/[\p{L}\d_.-]{3,}/gu) || [])].slice(0, 24)
-  const score = (p: string) =>
-    Number(p === focus) * 20 +
-    words.reduce(
-      (n, w) => n + (p.toLowerCase().includes(w) ? 5 : files[p].toLowerCase().includes(w) ? 1 : 0),
-      0,
-    )
+  const ranked = Object.keys(files).map((path) => {
+    const name = path.toLowerCase(),
+      body = files[path].toLowerCase()
+    const score =
+      Number(path === focus) * 20 +
+      words.reduce((n, w) => n + (name.includes(w) ? 5 : body.includes(w) ? 1 : 0), 0)
+    return { path, score }
+  })
   const chosen: Files = Object.create(null)
-  for (const p of Object.keys(files).sort((a, b) => score(b) - score(a))) {
+  for (const { path: p } of ranked.sort((a, b) => b.score - a.score)) {
     if (limit < 100) break
     let data = files[p],
       start = 0

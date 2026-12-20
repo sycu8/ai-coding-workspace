@@ -54,3 +54,68 @@ test('same prompt, 512 limit, streaming usage, no fallback or key disclosure', a
   assert.equal(failed.status, 401)
   assert.ok(!JSON.stringify(failed).includes('fake-token'))
 })
+
+const { runSuite, coldStart } = await import(
+  'data:text/javascript;base64,' + Buffer.from(b.outputFiles[0].text).toString('base64')
+)
+test('Workers stream parser captures answer, usage and output limits for both models', async () => {
+  for (const m of ['glm', 'gemma']) {
+    const ai = {
+      async run(model, q, options) {
+        assert.equal(q.max_completion_tokens, 512)
+        assert.equal(q.messages[0].content, 'test')
+        assert.equal(options.gateway.skipCache, true)
+        return new Response(
+          'data: {"response":"84"}\n\ndata: {"usage":{"prompt_tokens":10,"completion_tokens":1}}\n\ndata: [DONE]\n\n',
+        ).body
+      },
+    }
+    const r = await measure(m, null, '', 'test', 'test', ai, '84')
+    assert.ok(r.correct && r.complete && r.cost > 0)
+    assert.equal(r.output, 1)
+  }
+})
+test('Suite claims once, pairs identical tasks and halts before the next over-budget round', async () => {
+  const { Miniflare } = await import('miniflare')
+  const mf = new Miniflare({
+    modules: true,
+    script: 'export default {fetch(){return new Response()}}',
+    d1Databases: ['DB'],
+  })
+  try {
+    const db = await mf.getD1Database('DB')
+    await db.prepare('CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT)').run()
+    const calls = []
+    const call = async (m, q) => {
+      calls.push([m, q])
+      return {
+        complete: true,
+        correct: true,
+        elapsed: 100,
+        first: 10,
+        cost: m === 'glm' ? 0.001 : 0.002,
+      }
+    }
+    await runSuite(db, call)
+    assert.equal(calls.length, 0)
+    await db.prepare("INSERT INTO settings VALUES('bench19','armed')").run()
+    await Promise.all([runSuite(db, call), runSuite(db, call)])
+    assert.equal(calls.length, 12)
+    for (const m of ['grok', 'gemma', 'glm'])
+      assert.deepEqual(
+        calls.filter((x) => x[0] === m).map((x) => x[1]),
+        calls.filter((x) => x[0] === 'astra').map((x) => x[1]),
+      )
+    const read = async () => JSON.parse(await db.prepare('SELECT value FROM settings').first('value'))
+    const s = await read()
+    assert.ok(s.finished && s.reserved <= 2)
+    assert.equal(coldStart(s.rows, ['gemma', 'glm'], 'gemma'), 'glm')
+    s.rows.find((r) => r.provider === 'glm').correct = false
+    assert.equal(coldStart(s.rows, ['gemma', 'glm'], 'gemma'), 'gemma')
+    await db.prepare("UPDATE settings SET value='armed'").run()
+    await runSuite(db, async () => ({ cost: 0.4 }))
+    assert.equal((await read()).rows.length, 4)
+  } finally {
+    await mf.dispose()
+  }
+})

@@ -75,6 +75,16 @@ test('Cache isolation, no reuse after changes, model scoring and FinOps', () =>
       { mode: 'edit' },
     ])
       assert.equal(await lib.cached(db, { ...b, ...change }), undefined)
+    const follow = { ...b, model: 'astra', history: 'same conversation' }
+    await lib.saveAnswer(db, follow, 'follow-up')
+    assert.match(await (await lib.cached(db, follow)).text(), /follow-up/)
+    for (const change of [
+      { history: 'other' },
+      { model: 'grok' },
+      { attachments: [] },
+      { workspaceDigest: 'changed' },
+    ])
+      assert.equal(await lib.cached(db, { ...follow, ...change }), undefined)
     const env = {
       DB: db,
       AI: {
