@@ -8,6 +8,7 @@ import {
   continuationHistory,
 } from './continuation'
 import { progress } from './events'
+import { marker, readCheckpoint, recoverable, retryable } from './recovery'
 import { attachmentTray, readBatch, audiovisual } from './attachments'
 import { intent } from './intent'
 import { commands } from './commands'
@@ -196,13 +197,14 @@ function dialog(title, body) {
     body
   popup.showModal()
 }
-async function api(path, b) {
+async function api(path, b, signal) {
   const multipart = b instanceof FormData
   const r = await fetch(
     '/api/' + path,
     b
       ? {
           method: 'POST',
+          signal,
           redirect: 'manual',
           headers: {
             ...(multipart ? {} : { 'Content-Type': 'application/json' }),
@@ -228,11 +230,13 @@ async function api(path, b) {
             ? 'Upload too large. Try a smaller sample.'
             : 'Request failed (HTTP ' + r.status + '). Retry later.'
     throw Object.assign(Error(message + (ray ? ' Ray ID ' + ray : '')), {
+      status: r.status,
       login: r.status === 403 || r.headers.get('cf-mitigated') === 'challenge',
     })
   }
   let data = await r.json()
-  if (!r.ok || data.error) throw Error(data.error || 'Connection failed')
+  if (!r.ok || data.error)
+    throw Object.assign(Error(data.error || 'Connection failed'), { status: r.status })
   return data
 }
 let manualModel = false
@@ -379,11 +383,16 @@ function sidebar() {
     const changed = Object.keys(diff()).length
     $('#context').insertAdjacentHTML(
       'afterbegin',
-      (resume
-        ? '<button data-act="continueAgent">' +
-          (previousAgent(state) ? 'Continue' : 'Resume edit') +
+      (state.checkpoint
+        ? '<button data-act="checkpoint">' +
+          (state.checkpoint.state === 'done' ? 'Recover edit' : 'Follow task') +
           '</button>'
         : '') +
+        (resume
+          ? '<button data-act="continueAgent">' +
+            (previousAgent(state) ? 'Continue' : 'Resume edit') +
+            '</button>'
+          : '') +
         '<button data-act="agents">Agent tasks</button><button data-act="pr">' +
         (state.pr ? 'View PR' : changed ? 'Draft PR · ' + changed : 'PR settings') +
         '</button>',
@@ -558,7 +567,7 @@ function chat() {
     )
   el.scrollTop = t.length || busy ? el.scrollHeight : 0
   $('#send').innerHTML = icon(busy ? 'Square' : 'ArrowUp')
-  $('#send').title = busy ? 'Stop' : 'Send'
+  $('#send').title = busy ? (state.job?.remote ? 'Stop following' : 'Stop') : 'Send'
   tray?.draw()
   routeDraft()
   sidebar()
@@ -732,7 +741,11 @@ const agentScope = (s) => ({ project: s.project, repo: s.repo, sha: s.sha })
 async function syncAgentSettings(s) {
   if (!s.project || !s.sha || s.archived || publicDemo) return
   const previous = [s.test, s.autoPR]
-  const { settings } = await api('agents', agentScope(s))
+  const { settings, tasks } = await api('agents', agentScope(s))
+  if (state === s && !s.job && !busy && !reading) {
+    s.checkpoint = recoverable(tasks, marker(s.project))
+    sidebar()
+  }
   if (state === s && previous[0] === s.test && previous[1] === s.autoPR) {
     Object.assign(s, settings || { autoPR: true })
     save()
@@ -750,7 +763,7 @@ async function agentTasks() {
   if (busy || reading || !active.sha) return toast('Open a repository revision first.')
   dialog(
     'Agent tasks',
-    '<p>Same commit · last 30 days. Open a result without running the model again.</p><div id="remoteTasks">Loading…</div><p id="err" role="status"></p>',
+    '<p>Same commit · last 30 days. Follow an active task or open its result without running it again.</p><div id="remoteTasks">Loading…</div><p id="err" role="status"></p>',
   )
   const list = $('#remoteTasks')
   let offset = 0,
@@ -771,52 +784,15 @@ async function agentTasks() {
         btn.style.cssText =
           'display:block;width:100%;text-align:left;white-space:normal;margin:8px 0;overflow-wrap:anywhere'
         btn.textContent = [
-          t.state === 'done' ? 'Open' : t.stage || t.state,
+          t.state === 'done' ? 'Open' : 'Follow · ' + (t.stage || t.state),
           new Date(t.created).toLocaleTimeString(),
           t.goal,
           t.pr ? 'Draft PR' : t.test === 0 ? 'Passed' : t.test != null ? 'Test failed' : '',
         ]
           .filter(Boolean)
           .join(' · ')
-        btn.disabled = t.state !== 'done'
-        btn.onclick = async () => {
-          if (busy || reading || state !== active) return
-          reading = true
-          try {
-            const restored = await restoreAgent(
-              { id: t.id, project: active.project, sha: active.sha, legacy: true },
-              true,
-            )
-            if (!restored || state !== active) return
-            active.recentEdit = restored
-            active.threads.push([
-              { text: restored.goal, user: true, agent: restored },
-              {
-                text: restored.summary,
-                timeline: restored.timeline,
-                meta: [
-                  restored.model,
-                  restored.check,
-                  restored.publishError,
-                  active.pr ? 'Draft linked. Further edits stay in the workspace.' : '',
-                ]
-                  .filter(Boolean)
-                  .join(' · '),
-              },
-            ])
-            active.current = active.threads.length - 1
-            manualModel = false
-            override = false
-            popup.close()
-            save()
-            chat()
-            desk('diff')
-            show('chat')
-          } catch (e) {
-            if ($('#err')) $('#err').textContent = e.message
-          } finally {
-            reading = false
-          }
+        btn.onclick = () => {
+          if (active === state) openCheckpoint(t)
         }
         list.append(btn)
       }
@@ -837,6 +813,65 @@ async function agentTasks() {
     }
   }
   await refresh()
+}
+async function openCheckpoint(t) {
+  if (busy || reading || !t || !state.project || state.archived) return
+  if (t.state !== 'done') {
+    popup.close()
+    state.job = { id: t.id, remote: true, steps: [], goal: t.goal }
+    marker(state.project, t.id)
+    busy = true
+    save()
+    chat()
+    await poll()
+    return
+  }
+  reading = true
+  try {
+    await openSaved(t.id)
+  } catch (e) {
+    if (popup.open && $('#err')) $('#err').textContent = e.message
+    else toast(e.message)
+  } finally {
+    reading = false
+  }
+}
+
+async function openSaved(id, read = api) {
+  const active = state
+  const restored = await restoreAgent(
+    { id, project: active.project, sha: active.sha, legacy: true },
+    true,
+    read,
+  )
+  if (!restored || state !== active) return
+  marker(active.project, null, id)
+  if (active.checkpoint?.id === id) delete active.checkpoint
+  if (active.job?.id === id) active.job = null
+  active.recentEdit = restored
+  active.threads.push([
+    { text: restored.goal, user: true, agent: restored },
+    {
+      text: restored.summary,
+      timeline: restored.timeline,
+      meta: [
+        restored.model,
+        restored.check,
+        restored.publishError,
+        active.pr ? 'Draft linked. Further edits stay in the workspace.' : '',
+      ]
+        .filter(Boolean)
+        .join(' · '),
+    },
+  ])
+  active.current = active.threads.length - 1
+  manualModel = false
+  override = false
+  popup.close()
+  save()
+  chat()
+  desk('diff')
+  show('chat')
 }
 function offerPR(runAgent = false, goal) {
   const active = state
@@ -921,13 +956,13 @@ function offerPR(runAgent = false, goal) {
     }
   }
 }
-async function restoreAgent(last, opening = false) {
+async function restoreAgent(last, opening = false, read = api) {
   const active = state,
     conversation = thread()
   const id = last.id || localStorage.getItem(lastKey())
   if (!id) throw Error('Open the original Agent task before continuing.')
-  const r = await api('resume', { project: state.project, repo: state.repo, sha: state.sha, id })
-  if (active !== state || thread() !== conversation || (state.pr && state.pr !== r.pr))
+  const r = await read('resume', { project: state.project, repo: state.repo, sha: state.sha, id })
+  if (!r || leaving || active !== state || thread() !== conversation || (state.pr && state.pr !== r.pr))
     throw Error('Project changed or a draft already exists. Review it first.')
   if (last.goal && last.goal !== r.goal && last.goal !== r.task)
     throw Error('The last job belongs to another task. Open the original Agent task.')
@@ -969,8 +1004,8 @@ async function restoreAgent(last, opening = false) {
   Object.assign(state.baseFiles, bases)
   Object.assign(state.files, bases, r.updated)
   if (opening && Object.hasOwn(state.files, r.focus)) state.focus = r.focus
-  save()
   if (r.pr) state.pr = r.pr
+  if (!opening) save()
   return {
     ...last,
     goal: r.goal,
@@ -1042,18 +1077,48 @@ async function createPR(confirmed = false) {
   )
 }
 let pollVersion = 0,
-  watchJob
-const canPark = () => !!(busy && state.job && state.project && !controller && !applying)
+  watchJob,
+  observation
+const canPark = () => !!(busy && observation && state.job && state.project && !controller && !applying)
 let applying = false
 async function poll() {
   const version = ++pollVersion
-  const id = state.job.id
-  steps = state.job.steps || []
-  advanceStep('Queued')
+  const job = state.job
+  const { id } = job
+  const observer = (observation = new AbortController())
+  const current = () => version === pollVersion && state.job === job && !observer.signal.aborted
+  const read = (path, body) =>
+    readCheckpoint(
+      () => api(path, body, AbortSignal.any([observer.signal, AbortSignal.timeout(15000)])),
+      observer.signal,
+      (delay) => {
+        if (!current()) return
+        advanceStep('Reconnecting in ' + delay / 1000 + 's')
+        job.steps = steps
+        save()
+      },
+    )
+  steps = job.steps || []
+  if (!steps.length || !job.started) advanceStep(job.remote ? 'Connecting to saved task' : 'Queued')
+  job.started = true
   let attempts = 0,
     live = true
   try {
-    while (version === pollVersion && state.job?.id === id) {
+    // A lost /run response (or a reload during submission) is ambiguous.
+    // Resolve the ID against the signed-in project and revision. Never repeat /run.
+    if (job.unconfirmed) {
+      for (let n = 0; ; n++) {
+        const result = await read('agents', { ...agentScope(state), checkpointId: id })
+        if (!current()) return
+        if (result.tasks?.some((t) => t.id === id)) break
+        if (n >= 5) throw Error('Submission not confirmed. Check Agent tasks before sending again.')
+        await new Promise((resolve) => setTimeout(resolve, 1000 * (n + 1)))
+        if (!current()) return
+      }
+      delete job.unconfirmed
+      save()
+    }
+    while (current()) {
       if (live) {
         watchJob = new AbortController()
         const timeout = setTimeout(() => watch.abort(), 50000),
@@ -1063,7 +1128,8 @@ async function poll() {
             if (version !== pollVersion) return
             if (Array.isArray(stage)) advanceStep(null, stage)
             else advanceStep(stage)
-            state.job.steps = steps
+            job.steps = steps
+            save()
           }
         } catch {
           live = false
@@ -1073,10 +1139,23 @@ async function poll() {
         }
         if (version !== pollVersion) return
       }
-      const r = await api('job', { id })
-      if (version !== pollVersion || state.job?.id !== id) return
+      const r = await read('job', { id })
+      if (!current()) return
       if (r.state === 'running' && r.result?.stage) {
-        advanceStep(r.result.stage, r.result.timeline)
+        if (steps.at(-1)?.label !== r.result.stage || r.result.timeline?.length !== steps.length) {
+          advanceStep(r.result.stage, r.result.timeline)
+          job.steps = steps
+          save()
+        }
+      }
+      if (r.state === 'queued' && steps.at(-1)?.label !== 'Queued') {
+        advanceStep('Queued')
+        job.steps = steps
+        save()
+      }
+      if (['cancelled', 'error'].includes(r.state)) {
+        marker(state.project, null, id)
+        if (state.checkpoint?.id === id) delete state.checkpoint
       }
       if (r.state === 'cancelled') {
         thread().push({ text: 'Stopped receiving results.', timeline: steps })
@@ -1088,9 +1167,16 @@ async function poll() {
       }
       if (r.state === 'done') {
         applying = true
+        if (job.remote) {
+          state.checkpoint = { id, state: 'done' }
+          await openSaved(id, read)
+          break
+        }
         const d = r.result
+        if ((d.baseSha && d.baseSha !== state.sha) || (d.repo && d.repo !== state.repo))
+          throw Error('Project revision changed. Open the original Agent task.')
         const count = Object.keys(d.updated).length
-        if (count && JSON.stringify(state.files) !== state.job.before)
+        if (count && JSON.stringify(state.files) !== job.before)
           throw Error('Files changed during the run. Patch skipped.')
         const last = thread().findLast((m) => m.user)
         const paths = Object.keys({ ...d.carried, ...d.updated })
@@ -1131,6 +1217,9 @@ async function poll() {
         })
         if (count) {
           Object.assign(state.files, d.updated)
+          // Save the applied patch and consumed job together before any browser-side PR request.
+          state.job = null
+          if (d.pr?.url) state.pr = d.pr.url
           save()
           desk('diff')
           if (d.test) {
@@ -1151,8 +1240,8 @@ async function poll() {
             thread().push({ text: 'Created draft PR · ' + d.pr.url })
           } else if (d.publishError) thread().push({ text: d.publishError })
           else if (
-            state.job.draft &&
-            !state.job.backgroundPR &&
+            job.draft &&
+            !job.backgroundPR &&
             !state.pr &&
             d.approved !== false &&
             state.repo &&
@@ -1170,15 +1259,23 @@ async function poll() {
           thread().push({
             text: 'No file changes returned. Open the relevant files or refine the task.',
           })
+        marker(state.project, null, id)
+        if (state.checkpoint?.id === id) delete state.checkpoint
         break
       }
-      if (++attempts > 1200) throw Error('Timed out. No automatic retry.')
+      if (++attempts > 1200) throw Error('Observation timed out. Reopen Agent tasks to check progress.')
       await new Promise((resolve) => setTimeout(resolve, attempts < 30 ? 900 : 4000))
     }
   } catch (e) {
-    if (version === pollVersion) thread().push({ text: e.message, timeline: steps })
+    if (version === pollVersion) {
+      thread().push({ text: e.message, timeline: steps })
+      if (state.project && !job.unconfirmed && marker(state.project) === id)
+        state.checkpoint = { id, state: applying ? 'done' : 'running' }
+    }
   } finally {
     if (version !== pollVersion) return
+    observer.abort()
+    if (observation === observer) observation = null
     applying = false
     busy = false
     state.job = null
@@ -1336,9 +1433,19 @@ async function send(choice, selected) {
   if (reading) return
   if (busy) {
     controller?.abort()
-    if (state.job) {
-      await api('job', { id: state.job.id, cancel: true })
-      watchJob?.abort()
+    if (state.job?.unconfirmed && !observation) return toast('Checking submission. Please wait.')
+    if (state.job?.remote && !applying) {
+      parkObservation()
+      state.checkpoint = { id: state.job.id, state: 'running' }
+      state.job = null
+      save()
+      chat()
+      return
+    }
+    if (state.job && !applying) {
+      const job = state.job
+      await api('job', { id: job.id, cancel: true })
+      if (state.job === job) watchJob?.abort()
     }
     return
   }
@@ -1573,7 +1680,32 @@ async function send(choice, selected) {
       } else payload.files = context(state.files, state.focus, task)
       return await ask(payload, started, missing)
     }
-    const { id, opened } = await api('run', payload)
+    if (state.project && state.sha && mode === 'edit') {
+      const id = (payload.checkpointId = crypto.randomUUID())
+      state.job = { id, remote: true, unconfirmed: true, steps, goal: task }
+      delete state.checkpoint
+      marker(state.project, id)
+      save()
+    }
+    let accepted
+    try {
+      accepted = await api('run', payload, payload.checkpointId ? AbortSignal.timeout(90000) : undefined)
+    } catch (err) {
+      if (leaving) return
+      if (payload.checkpointId && (retryable(err) || err instanceof SyntaxError)) {
+        advanceStep('Checking submission')
+        state.job.steps = steps
+        chat()
+        return await poll()
+      }
+      if (payload.checkpointId) {
+        marker(state.project, null, payload.checkpointId)
+        state.job = null
+      }
+      throw err
+    }
+    if (leaving) return
+    const { id, opened } = accepted
     const baseline = JSON.parse(before)
     for (const [path, code] of Object.entries(opened || {})) {
       if (Object.hasOwn(baseline, path)) continue
@@ -1593,7 +1725,10 @@ async function send(choice, selected) {
       draft: draft && (!!publish || choice === 'draft' || !dirtyPaths.length),
       backgroundPR: !!publish,
     }
-    localStorage.setItem(lastKey(), id)
+    try {
+      localStorage.setItem(lastKey(), id)
+    } catch {}
+    if (payload.checkpointId) marker(state.project, id, payload.checkpointId)
     save()
     await poll()
   } catch (e) {
@@ -2103,6 +2238,7 @@ const sessionBus =
 function exitWorkspace(initiator) {
   if (leaving) return
   leaving = true
+  parkObservation()
   projectToken = ''
   projectTabs.clear()
   controller?.abort()
@@ -2114,7 +2250,8 @@ function exitWorkspace(initiator) {
   try {
     sessionStorage.removeItem(store)
     for (const k of Object.keys(localStorage))
-      if (k.startsWith('orange-last-job')) localStorage.removeItem(k)
+      if (k.startsWith('orange-last-job') || k.startsWith('orange-checkpoint-'))
+        localStorage.removeItem(k)
   } finally {
     if (initiator) location.replace('/cdn-cgi/access/logout')
     else location.replace('about:blank')
@@ -2189,13 +2326,16 @@ const projectTabs = new Map()
 function lastKey() {
   return state.project ? 'orange-last-job-' + state.project : 'orange-last-job'
 }
+function parkObservation() {
+  pollVersion++
+  observation?.abort()
+  observation = null
+  watchJob?.abort()
+  busy = false
+}
 function park() {
   if (busy && !canPark()) throw Error('Wait for completion before switching projects.')
-  if (busy) {
-    pollVersion++
-    watchJob?.abort()
-    busy = false
-  }
+  if (busy) parkObservation()
   if (state.project) {
     projectTabs.delete(state.project)
     projectTabs.set(state.project, {
@@ -2704,6 +2844,7 @@ const actions = {
   connect,
   send,
   agents: agentTasks,
+  checkpoint: () => openCheckpoint(state.checkpoint),
   pr: () => createPR(),
   continueAgent: () => {
     if (busy || reading) return
@@ -3044,10 +3185,10 @@ chat()
 desk()
 status()
   .then(() => {
+    if (state.project) syncAgentSettings(state).catch(() => {})
     if (info.local) return
     if (state.project) {
       const current = state
-      syncAgentSettings(current).catch(() => {})
       api('projects')
         .then((rows) => {
           const project = rows.find((p) => p.id === current.project)
@@ -3070,6 +3211,9 @@ if (!publicDemo && location.protocol === 'https:' && navigator.serviceWorker)
   navigator.serviceWorker.register('/sw.js').catch(() => {})
 if (location.search === '?center=alerts') launch('inbox').catch((e) => toast(e.message))
 if (state.job) {
+  // A restored tab has lost in-memory credentials. Only the original live
+  // tab may submit a client-side draft. Server-side work keeps running.
+  state.job.draft = false
   busy = true
   chat()
   poll()
