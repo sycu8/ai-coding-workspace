@@ -6,7 +6,7 @@ A nonprofit project by [OrangeCloud.vn](https://orangecloud.vn) · [Star on GitH
 
 **Open-source, self-hosted AI coding workspace built entirely on Cloudflare**
 
-Explore a repository, ask for a change, run tests and inspect the result from a desktop or phone.
+Đọc mã nguồn, giao một thay đổi cụ thể cho trợ lý, chạy kiểm thử và xem lại bản sửa trước khi mở pull request.
 
 [![MIT](https://img.shields.io/badge/License-MIT-18765D)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/sycu8/ai-coding-workspace)](https://github.com/sycu8/ai-coding-workspace/releases/latest)
@@ -23,6 +23,10 @@ Explore a repository, ask for a change, run tests and inspect the result from a 
 Deploy the **UI demo** to your account. [Configure a private workspace](SELF_HOSTING.md)
 
 </div>
+
+[From a prompt to a pull request](#from-a-prompt-to-a-pull-request) · [Browser Preview](#browser-preview) · [Local preview](#local-preview)
+
+> **Try it** · Try a small layout change on the sample project. Compare the preview with the diff and inspect test results before opening a pull request.
 
 ![Orange Code with a file explorer, task composer and live preview of the Grove sample site](docs/images/workspace.png)
 
